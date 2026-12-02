@@ -16,11 +16,12 @@ class ApiException implements Exception {
 
 class ApiClient {
   static const String _envBaseUrl = String.fromEnvironment('API_BASE_URL', defaultValue: '');
+  static const String cloudBackendUrl = 'https://healthify-calorie-backend.onrender.com';
 
   static String defaultBaseUrl() {
     if (_envBaseUrl.isNotEmpty) return _envBaseUrl;
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
-      return 'http://10.0.2.2:4000';
+    if (!kIsWeb && (defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS)) {
+      return cloudBackendUrl;
     }
     return 'http://localhost:4000';
   }
@@ -31,9 +32,7 @@ class ApiClient {
   final http.Client _http;
   final bool _explicitHttpClient;
   final LocalApiEngine _localEngine = LocalApiEngine();
-  bool useLocalEngine = !kIsWeb &&
-      (defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS) &&
-      _envBaseUrl.isEmpty;
+  bool useLocalEngine = false;
 
   ApiClient({http.Client? client})
       : _http = client ?? http.Client(),
@@ -134,21 +133,22 @@ class ApiClient {
 
     late http.Response res;
     final encoded = body != null ? jsonEncode(body) : null;
+    const reqTimeout = Duration(seconds: 65);
     switch (method) {
       case 'GET':
-        res = await _http.get(uri, headers: headers);
+        res = await _http.get(uri, headers: headers).timeout(reqTimeout);
         break;
       case 'POST':
-        res = await _http.post(uri, headers: headers, body: encoded);
+        res = await _http.post(uri, headers: headers, body: encoded).timeout(reqTimeout);
         break;
       case 'PUT':
-        res = await _http.put(uri, headers: headers, body: encoded);
+        res = await _http.put(uri, headers: headers, body: encoded).timeout(reqTimeout);
         break;
       case 'PATCH':
-        res = await _http.patch(uri, headers: headers, body: encoded);
+        res = await _http.patch(uri, headers: headers, body: encoded).timeout(reqTimeout);
         break;
       case 'DELETE':
-        res = await _http.delete(uri, headers: headers, body: encoded);
+        res = await _http.delete(uri, headers: headers, body: encoded).timeout(reqTimeout);
         break;
       default:
         throw ArgumentError('Unsupported HTTP method: $method');

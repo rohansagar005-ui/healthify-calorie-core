@@ -140,31 +140,6 @@ class _AuthScreenState extends State<AuthScreen> with SingleTickerProviderStateM
     }
   }
 
-  Future<void> _editServerUrl() async {
-    final ctrl = TextEditingController(text: widget.api.baseUrl);
-    final updated = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Node.js Backend URL'),
-        content: TextField(
-          controller: ctrl,
-          decoration: const InputDecoration(
-            labelText: 'API Base URL',
-            hintText: 'http://localhost:4000',
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, ctrl.text), child: const Text('Save')),
-        ],
-      ),
-    );
-    if (updated != null && updated.trim().isNotEmpty) {
-      await widget.api.setBaseUrl(updated);
-      setState(() {});
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
@@ -189,10 +164,22 @@ class _AuthScreenState extends State<AuthScreen> with SingleTickerProviderStateM
                         ),
                         icon: Icon(isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined),
                       ),
-                      TextButton.icon(
-                        onPressed: _editServerUrl,
-                        icon: const Icon(Icons.dns_outlined, size: 18),
-                        label: Text(widget.api.baseUrl, style: const TextStyle(fontSize: 12)),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: TextButton.icon(
+                          onPressed: () => showConnectionSettingsDialog(
+                            context,
+                            widget.api,
+                            onUpdated: () => setState(() {}),
+                          ),
+                          icon: const Icon(Icons.dns_outlined, size: 18),
+                          label: Text(
+                            widget.api.useLocalEngine ? 'Offline Mode' : Uri.tryParse(widget.api.baseUrl)?.host ?? widget.api.baseUrl,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                        ),
                       ),
                     ],
                   ),
@@ -271,6 +258,8 @@ class _AuthScreenState extends State<AuthScreen> with SingleTickerProviderStateM
                       widget.api.useLocalEngine
                           ? 'On-Device Mode (Free Offline) · Configure'
                           : 'Server: ${widget.api.baseUrl} · Change',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontSize: 12),
                     ),
                   ),
