@@ -1,0 +1,32 @@
+[
+  {
+    "icon": "ic_yoga_meditation",
+    "title": "Prep Yourself",
+    "description": "It is advisable to not eat or drink right before the yoga practice. Eat no less than 3 hours prior and drink a small amount of water before the practice"
+  },
+  {
+    "icon": "ic_yoga_breathe",
+    "title": "Breathe In, Breathe Out",
+    "description": "Breath awareness in Yoga exerts a powerful influence on the body & mind. Breathing practices like Ujjayi Pranayama energizes the body and synchronize breath and body movements awakening the spine."
+  },
+  {
+    "icon": "ic_yoga_stance",
+    "title": "Loosen yourself",
+    "description": "Warm-up & Surya Namaskar are powerful sequences to start an asana practice. It helps in warming your muscles to allow your body to stretch comfortably in the asanas"
+  },
+  {
+    "icon": "ic_yoga_bend",
+    "title": "Spin the Spine",
+    "description": "Yoga asanas focus on moving your spine in all directions - bending forward, backward, side to side, twisting and inverting it. They allow muscles to stretch and strengthen simultaneously. Breath awareness becomes essential in knowing your limits and pushing them."
+  },
+  {
+    "icon": "ic_yoga_relax",
+    "title": "Mind & Body Relaxation",
+    "description": "The Asana sequence will end with relaxing poses lying on your back and finally end in Shavasana. Shavasana is vital for the body and the mind. No voluntary movement in this pose helps your body recover and strengthens the mind. Avoid any thoughts in this pose."
+  },
+  {
+    "icon": "ic_yoga_peace",
+    "title": "Quiet the Mind",
+    "description": "Meditation and Pranayama practices can be cleansing, energizing, soothing, and harmonious. They influence your body and mind to increase awareness of yourself and your surroundings."
+  }
+]

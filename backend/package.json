@@ -1,0 +1,21 @@
+{
+  "name": "healthify-calorie-backend",
+  "version": "1.0.0",
+  "description": "Core Auth & Food Calorie Calculator Backend (reverse-engineered from HealthifyMe v31.9)",
+  "main": "src/server.js",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node tests/api.test.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "jsonwebtoken": "^9.0.2",
+    "nodemailer": "^10.6.3"
+  }
+}

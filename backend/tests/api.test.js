@@ -1,0 +1,360 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const http = require('node:http');
+
+const tmpDb = path.join(os.tmpdir(), `healthify_test_${Date.now()}.db`);
+process.env.APP_DB_PATH = tmpDb;
+process.env.NODE_ENV = 'test';
+
+const app = require('../src/app');
+
+let server;
+let baseUrl;
+let accessToken;
+let refreshToken;
+
+async function req(method, urlPath, body, token = null) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(`${baseUrl}${urlPath}`, {
+    method,
+    headers,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json();
+  return { status: res.status, data };
+}
+
+test.before(async () => {
+  server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const addr = server.address();
+  baseUrl = `http://127.0.0.1:${addr.port}`;
+});
+
+test.after(async () => {
+  await new Promise((resolve) => server.close(resolve));
+  for (const ext of ['', '-wal', '-shm']) {
+    if (fs.existsSync(`${tmpDb}${ext}`)) {
+      try { fs.unlinkSync(`${tmpDb}${ext}`); } catch (_) {}
+    }
+  }
+});
+
+test('health endpoint works', async () => {
+  const res = await req('GET', '/health');
+  assert.equal(res.status, 200);
+  assert.equal(res.data.ok, true);
+});
+
+test('signup, login, profile update, OTP, and token refresh', async () => {
+  const signup = await req('POST', '/api/v1/auth/signup', {
+    name: 'Aarav Test',
+    email: 'aarav@example.com',
+    password: 'password123',
+    gender: 'male',
+    age: 26,
+    height_cm: 175,
+    weight_kg: 72,
+    activity_level: 'moderate',
+    goal_type: 'lose',
+  });
+  assert.equal(signup.status, 201);
+  assert.ok(signup.data.access_token);
+  assert.ok(signup.data.refresh_token);
+  assert.equal(signup.data.user.email, 'aarav@example.com');
+  assert.equal(signup.data.user.onboarding_completed, false);
+  assert.equal(signup.data.user.meal_budgets.length, 5);
+
+  const login = await req('POST', '/api/v1/auth/login', {
+    identifier: 'aarav@example.com',
+    password: 'password123',
+  });
+  assert.equal(login.status, 200);
+  accessToken = login.data.access_token;
+  refreshToken = login.data.refresh_token;
+
+  const onboardRes = await req(
+    'PUT',
+    '/api/v1/auth/profile',
+    {
+      name: 'Aarav Test',
+      gender: 'male',
+      age: 26,
+      height_cm: 175,
+      weight_kg: 72,
+      target_weight_kg: 66,
+      activity_level: 'moderate',
+      goal_type: 'lose',
+    },
+    accessToken
+  );
+  assert.equal(onboardRes.status, 200);
+  assert.equal(onboardRes.data.user.onboarding_completed, true);
+  assert.equal(onboardRes.data.user.target_weight_kg, 66);
+
+  const refreshed = await req('POST', '/api/v1/auth/refresh', {
+    refresh_token: refreshToken,
+  });
+  assert.equal(refreshed.status, 200);
+  assert.ok(refreshed.data.access_token);
+  accessToken = refreshed.data.access_token;
+
+  const otpSend = await req('POST', '/api/v1/auth/otp/send', {
+    identifier: 'otpuser@example.com',
+  });
+  assert.equal(otpSend.status, 200);
+  assert.ok(otpSend.data.dev_otp);
+
+  const otpVerify = await req('POST', '/api/v1/auth/otp/verify', {
+    identifier: 'otpuser@example.com',
+    code: otpSend.data.dev_otp,
+    name: 'OTP User',
+  });
+  assert.equal(otpVerify.status, 200);
+  assert.equal(otpVerify.data.user.email, 'otpuser@example.com');
+});
+
+test('food search and HealthifyMe calorie/macro calculation', async () => {
+  const search = await req('GET', '/api/v1/foods/search?q=Parantha&meal_type=B', null, accessToken);
+  assert.equal(search.status, 200);
+  assert.ok(search.data.items.length > 0);
+  const parantha = search.data.items.find((f) => f.food_id === 21);
+  assert.ok(parantha);
+  assert.ok(parantha.measures.length > 0);
+
+  // Parantha (food_id=21): 277.4 kcal/100g, paratha measure = 50g -> 2 parathas = 277.4 kcal
+  const parathaMeasure = parantha.measures.find((m) => m.measure_name === 'paratha');
+  assert.ok(parathaMeasure);
+  const calc = await req(
+    'POST',
+    '/api/v1/foods/calculate',
+    {
+      food_id: 21,
+      measure_id: parathaMeasure.measure_id,
+      quantity: 2,
+    },
+    accessToken
+  );
+  assert.equal(calc.status, 200);
+  assert.equal(calc.data.calories, 277.4);
+  assert.equal(calc.data.totalGrams, 100);
+  assert.ok(calc.data.pfcf.balance.carbs);
+  assert.ok(calc.data.micros);
+  assert.ok(calc.data.micros.iron > 0);
+  assert.ok(calc.data.micro_targets.calcium === 1000);
+
+  const snapRes = await req(
+    'POST',
+    '/api/v1/foods/snap-analyze',
+    {
+      filename: 'parantha_plate.jpg',
+      hint: 'Parantha',
+      image_base64: Buffer.from('fake-jpeg-data').toString('base64'),
+    },
+    accessToken
+  );
+  assert.equal(snapRes.status, 200);
+  assert.equal(snapRes.data.mode, 'local_smart_match');
+  assert.ok(snapRes.data.items.some((i) => i.food_id === 21));
+});
+
+test('custom food, daily food log CRUD, and history', async () => {
+  const custom = await req(
+    'POST',
+    '/api/v1/foods/custom',
+    {
+      food_name: 'Homemade Protein Shake',
+      calories_per_100g: 120,
+      protein_per_100g: 20,
+      carbs_per_100g: 6,
+      fats_per_100g: 1.5,
+      fibre_per_100g: 1,
+      measure_name: 'scoop_ml',
+      measure_weight: 250,
+    },
+    accessToken
+  );
+  assert.equal(custom.status, 201);
+  const customId = custom.data.food.food_id;
+
+  const today = new Date().toISOString().slice(0, 10);
+  const logRes = await req(
+    'POST',
+    '/api/v1/foodlog',
+    {
+      diary_date: today,
+      meal_type: 'B',
+      food_id: customId,
+      is_custom_food: true,
+      quantity: 1,
+    },
+    accessToken
+  );
+  assert.equal(logRes.status, 201);
+  assert.equal(logRes.data.entry.calories, 300); // 120 * 250 / 100
+
+  const daily = await req('GET', `/api/v1/foodlog/daily?date=${today}`, null, accessToken);
+  assert.equal(daily.status, 200);
+  assert.equal(daily.data.consumed.calories, 300);
+  assert.equal(daily.data.meals[0].entries.length, 1);
+
+  const updated = await req(
+    'PATCH',
+    `/api/v1/foodlog/${logRes.data.entry.id}`,
+    { quantity: 1.5 },
+    accessToken
+  );
+  assert.equal(updated.status, 200);
+  assert.equal(updated.data.entry.calories, 450);
+
+  const del = await req('DELETE', `/api/v1/foodlog/${logRes.data.entry.id}`, null, accessToken);
+  assert.equal(del.status, 200);
+});
+
+test('workouts, saved meals, water, weight, sleep, steps, and fasting trackers', async () => {
+  const today = new Date().toISOString().slice(0, 10);
+
+  // Workouts search & calculate & log
+  const wSearch = await req('GET', '/api/v1/workouts/search?q=Jogging', null, accessToken);
+  assert.equal(wSearch.status, 200);
+  assert.ok(wSearch.data.items.length > 0);
+  const jog = wSearch.data.items[0];
+
+  const wCalc = await req(
+    'POST',
+    '/api/v1/workouts/calculate',
+    { workout_id: jog.id, duration_mins: 30, distance_km: 4.5 },
+    accessToken
+  );
+  assert.equal(wCalc.status, 200);
+  assert.ok(wCalc.data.calories_burned > 50);
+
+  const wLog = await req(
+    'POST',
+    '/api/v1/workouts/logs',
+    { diary_date: today, workout_id: jog.id, duration_mins: 30, distance_km: 4.5 },
+    accessToken
+  );
+  assert.equal(wLog.status, 201);
+
+  const yoga = await req('GET', '/api/v1/workouts/yoga-guidelines', null, accessToken);
+  assert.equal(yoga.status, 200);
+  assert.ok(yoga.data.items.length > 0);
+
+  // Workout Splits (Push, Pull, Legs, Upper, Down)
+  const splitsRes = await req('GET', '/api/v1/workouts/splits', null, accessToken);
+  assert.equal(splitsRes.status, 200);
+  assert.deepEqual(
+    splitsRes.data.splits.map((s) => s.key),
+    ['push', 'pull', 'legs', 'upper', 'down']
+  );
+  for (const s of splitsRes.data.splits) {
+    assert.ok(s.exercises.length >= 4);
+    assert.ok(s.total_estimated_calories > 50);
+  }
+  const splitLogRes = await req('POST', '/api/v1/workouts/splits/push/log', { diary_date: today }, accessToken);
+  assert.equal(splitLogRes.status, 201);
+  assert.equal(splitLogRes.data.logged_count, 4);
+
+  // Saved Meals (my_meals)
+  const mealCreate = await req(
+    'POST',
+    '/api/v1/meals',
+    {
+      name: 'Parantha Breakfast Combo',
+      meal_type: 'B',
+      items: [{ food_id: 21, quantity: 2 }],
+    },
+    accessToken
+  );
+  assert.equal(mealCreate.status, 201);
+  assert.equal(mealCreate.data.meal.total_calories, 277.4);
+
+  const mealLog = await req(
+    'POST',
+    `/api/v1/meals/${mealCreate.data.meal.id}/log`,
+    { diary_date: today, meal_type: 'B' },
+    accessToken
+  );
+  assert.equal(mealLog.status, 201);
+
+  // Water, Weight, Sleep, Steps, Fasting
+  const waterRes = await req('POST', '/api/v1/trackers/water', { diary_date: today, delta_ml: 500 }, accessToken);
+  assert.equal(waterRes.status, 200);
+  assert.equal(waterRes.data.water.amount_ml, 500);
+
+  const weightRes = await req('POST', '/api/v1/trackers/weight', { diary_date: today, weight_kg: 71.2 }, accessToken);
+  assert.equal(weightRes.status, 200);
+  assert.equal(weightRes.data.current_kg, 71.2);
+
+  const sleepRes = await req('POST', '/api/v1/trackers/sleep', { diary_date: today, duration_hours: 7.5 }, accessToken);
+  assert.equal(sleepRes.status, 200);
+  assert.equal(sleepRes.data.sleep.duration_hours, 7.5);
+
+  const stepsRes = await req('POST', '/api/v1/trackers/steps', { diary_date: today, steps: 6000 }, accessToken);
+  assert.equal(stepsRes.status, 200);
+  assert.ok(stepsRes.data.steps.calories_burned > 100);
+
+  const fastStart = await req('POST', '/api/v1/trackers/fasting/start', { plan_name: '16:8', fasting_hours: 16 }, accessToken);
+  assert.equal(fastStart.status, 201);
+  assert.equal(fastStart.data.session.is_active, 1);
+
+  const fastEnd = await req('POST', '/api/v1/trackers/fasting/end', {}, accessToken);
+  assert.equal(fastEnd.status, 200);
+  assert.equal(fastEnd.data.session.is_active, 0);
+
+  const trackersDaily = await req('GET', `/api/v1/trackers/daily?date=${today}`, null, accessToken);
+  assert.equal(trackersDaily.status, 200);
+  assert.equal(trackersDaily.data.water.amount_ml, 500);
+  assert.equal(trackersDaily.data.steps.steps, 6000);
+
+  // Daily foodlog reflects burned calories (workout + steps) & net calories
+  const dailySummary = await req('GET', `/api/v1/foodlog/daily?date=${today}`, null, accessToken);
+  assert.equal(dailySummary.status, 200);
+  assert.ok(dailySummary.data.burned.total_calories > 150);
+  assert.equal(
+    dailySummary.data.net_calories,
+    Math.round((dailySummary.data.consumed.calories - dailySummary.data.burned.total_calories) * 100) / 100
+  );
+
+  // Tokenized multi-word search ("egg boiled" matches Boiled Egg) + diet plan + progress photos + streaks
+  const eggSearch = await req('GET', '/api/v1/foods/search?q=egg%20boiled', null, accessToken);
+  assert.equal(eggSearch.status, 200);
+  assert.ok(eggSearch.data.items.length > 0);
+  assert.ok(eggSearch.data.items.some((f) => /boiled/i.test(f.food_name) && /egg/i.test(f.food_name)));
+  assert.ok(eggSearch.data.items[0].food_group);
+
+  const dietPlan = await req('GET', '/api/v1/foods/diet-plan', null, accessToken);
+  assert.equal(dietPlan.status, 200);
+  assert.equal(dietPlan.data.meals.length, 5);
+
+  const photoRes = await req(
+    'POST',
+    '/api/v1/trackers/progress-photos',
+    {
+      diary_date: today,
+      image_base64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+      weight_kg: 71.2,
+      note: 'Day 1 check-in',
+    },
+    accessToken
+  );
+  assert.equal(photoRes.status, 201);
+  assert.ok(photoRes.data.photo.id);
+
+  const photosList = await req('GET', '/api/v1/trackers/progress-photos', null, accessToken);
+  assert.equal(photosList.status, 200);
+  assert.equal(photosList.data.photos.length, 1);
+
+  const delPhoto = await req('DELETE', `/api/v1/trackers/progress-photos/${photoRes.data.photo.id}`, null, accessToken);
+  assert.equal(delPhoto.status, 200);
+
+  const streaksRes = await req('GET', '/api/v1/trackers/streaks', null, accessToken);
+  assert.equal(streaksRes.status, 200);
+  assert.ok(Array.isArray(streaksRes.data.badges));
+  assert.ok(streaksRes.data.badges.length >= 4);
+});
