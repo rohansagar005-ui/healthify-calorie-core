@@ -61,25 +61,30 @@ class _TrackersTabState extends State<TrackersTab> {
         context: context,
         builder: (ctx) => AlertDialog(
           title: const Text('Save Progress Photo'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(12),
-                child: Image.memory(bytes, height: 150, width: double.infinity, fit: BoxFit.cover),
+          content: SizedBox(
+            width: 340,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: Image.memory(bytes, height: 160, width: 340, fit: BoxFit.cover),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: wCtrl,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(labelText: 'Weight (kg)'),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: noteCtrl,
+                    decoration: const InputDecoration(labelText: 'Note (e.g. Week 2 morning check-in)'),
+                  ),
+                ],
               ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: wCtrl,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(labelText: 'Weight (kg)'),
-              ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: noteCtrl,
-                decoration: const InputDecoration(labelText: 'Note (e.g. Week 2 morning check-in)'),
-              ),
-            ],
+            ),
           ),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
@@ -616,18 +621,21 @@ class _TrackersTabState extends State<TrackersTab> {
                         context: context,
                         builder: (ctx) => AlertDialog(
                           title: Text('${p.diaryDate}${p.weightKg != null ? ' · ${p.weightKg!.toStringAsFixed(1)} kg' : ''}'),
-                          content: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              ClipRRect(
-                                borderRadius: BorderRadius.circular(12),
-                                child: Image.memory(bytes, height: 280, fit: BoxFit.contain),
-                              ),
-                              if (p.note.isNotEmpty) ...[
-                                const SizedBox(height: 8),
-                                Text(p.note),
+                          content: SizedBox(
+                            width: 340,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(12),
+                                  child: Image.memory(bytes, height: 260, width: 340, fit: BoxFit.contain),
+                                ),
+                                if (p.note.isNotEmpty) ...[
+                                  const SizedBox(height: 8),
+                                  Text(p.note),
+                                ],
                               ],
-                            ],
+                            ),
                           ),
                           actions: [
                             TextButton(

@@ -455,22 +455,34 @@ class _CalculatorTabState extends State<CalculatorTab> {
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
           child: Column(
             children: [
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: SegmentedButton<_FoodsSection>(
-                  segments: const [
-                    ButtonSegment(value: _FoodsSection.search, label: Text('Foods'), icon: Icon(Icons.search)),
-                    ButtonSegment(value: _FoodsSection.snap, label: Text('Snap Photo'), icon: Icon(Icons.camera_alt_outlined)),
-                    ButtonSegment(value: _FoodsSection.plan, label: Text('Diet Plan'), icon: Icon(Icons.restaurant_menu)),
-                    ButtonSegment(value: _FoodsSection.meals, label: Text('Saved Meals'), icon: Icon(Icons.bookmarks_outlined)),
-                  ],
-                  selected: {_section},
-                  onSelectionChanged: (s) {
-                    setState(() => _section = s.first);
-                    if (s.first == _FoodsSection.plan && _dietPlan.isEmpty) {
-                      _loadDietPlan();
-                    }
-                  },
+              Align(
+                alignment: Alignment.centerLeft,
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (final seg in const [
+                        (_FoodsSection.search, 'Foods', Icons.search),
+                        (_FoodsSection.snap, 'Snap Photo', Icons.camera_alt_outlined),
+                        (_FoodsSection.plan, 'Diet Plan', Icons.restaurant_menu),
+                        (_FoodsSection.meals, 'Saved Meals', Icons.bookmarks_outlined),
+                      ])
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: ChoiceChip(
+                            avatar: Icon(seg.$3, size: 17),
+                            label: Text(seg.$2),
+                            selected: _section == seg.$1,
+                            onSelected: (_) {
+                              setState(() => _section = seg.$1);
+                              if (seg.$1 == _FoodsSection.plan && _dietPlan.isEmpty) {
+                                _loadDietPlan();
+                              }
+                            },
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
               ),
               const SizedBox(height: 10),
