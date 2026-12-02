@@ -223,6 +223,68 @@ router.post('/login', async (req, res) => {
   }
 });
 
+async function deliverOtpEmail(toEmail, code) {
+  const subject = 'Your Healthify Calorie Core Login OTP';
+  const text = `Your one-time verification code is ${code}. It expires in 10 minutes.`;
+  const html = `<div style="font-family:sans-serif;padding:16px"><h2>Healthify Calorie Core</h2><p>Your login verification code is:</p><div style="font-size:28px;font-weight:bold;letter-spacing:4px;margin:16px 0">${code}</div><p>This code expires in 10 minutes.</p></div>`;
+
+  if (config.resendApiKey) {
+    const r = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${config.resendApiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: config.smtpFrom || 'Healthify Calorie Core <onboarding@resend.dev>',
+        to: [toEmail],
+        subject,
+        text,
+        html,
+      }),
+    });
+    if (!r.ok) {
+      throw new Error(`Resend failed (${r.status}): ${await r.text()}`);
+    }
+    return 'resend';
+  }
+
+  if (config.brevoApiKey) {
+    const r = await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: {
+        'api-key': config.brevoApiKey,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        sender: { name: 'Healthify Calorie Core', email: config.smtpFrom },
+        to: [{ email: toEmail }],
+        subject,
+        textContent: text,
+        htmlContent: html,
+      }),
+    });
+    if (!r.ok) {
+      throw new Error(`Brevo failed (${r.status}): ${await r.text()}`);
+    }
+    return 'brevo';
+  }
+
+  if (config.smtpUser && config.smtpPass) {
+    const transporter = nodemailer.createTransport({
+      host: config.smtpHost,
+      port: config.smtpPort,
+      secure: config.smtpPort === 465,
+      auth: { user: config.smtpUser, pass: config.smtpPass },
+    });
+    await transporter.sendMail({ from: config.smtpFrom, to: toEmail, subject, text, html });
+    return 'smtp';
+  }
+
+  return null;
+}
+
 router.post('/otp/send', async (req, res) => {
   const identifier = String(req.body?.identifier || req.body?.email || req.body?.phone || '').trim().toLowerCase();
   if (!identifier) {
@@ -234,23 +296,13 @@ router.post('/otp/send', async (req, res) => {
 
   appDb.prepare('INSERT INTO otp_codes (identifier, code, expires_at) VALUES (?, ?, ?)').run(identifier, code, expiresAt);
 
-  if (config.smtpUser && config.smtpPass && identifier.includes('@')) {
+  const hasEmailProvider = Boolean(config.resendApiKey || config.brevoApiKey || (config.smtpUser && config.smtpPass));
+  if (hasEmailProvider && identifier.includes('@')) {
     try {
-      const transporter = nodemailer.createTransport({
-        host: config.smtpHost,
-        port: config.smtpPort,
-        secure: config.smtpPort === 465,
-        auth: { user: config.smtpUser, pass: config.smtpPass },
-      });
-      await transporter.sendMail({
-        from: config.smtpFrom,
-        to: identifier,
-        subject: 'Your Healthify Calorie Core Login OTP',
-        text: `Your one-time verification code is ${code}. It expires in 10 minutes.`,
-      });
+      const provider = await deliverOtpEmail(identifier, code);
       return res.json({
         sent: true,
-        delivery: 'email',
+        delivery: provider,
         identifier,
         expires_in_seconds: 600,
       });
@@ -270,7 +322,7 @@ router.post('/otp/send', async (req, res) => {
   }
 
   return res.status(503).json({
-    error: 'Email OTP delivery is not configured on this server (SMTP credentials not set). Please use Password Login or Sign Up.',
+    error: 'Email OTP delivery is not configured on this server (set RESEND_API_KEY, BREVO_API_KEY, or SMTP credentials). Please use Password Login or Sign Up.',
   });
 });
 
