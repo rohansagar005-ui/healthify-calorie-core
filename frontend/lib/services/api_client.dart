@@ -48,25 +48,7 @@ class ApiClient {
     final prefs = await SharedPreferences.getInstance();
     _accessToken = prefs.getString('access_token');
     _refreshToken = prefs.getString('refresh_token');
-    final savedMode = prefs.getString('connection_mode');
-    if (!kIsWeb && !_explicitHttpClient) {
-      if (savedMode == 'local') {
-        useLocalEngine = true;
-      } else if (savedMode == 'remote') {
-        useLocalEngine = false;
-      }
-    }
-    final savedUrl = prefs.getString('api_base_url');
-    if (savedUrl != null && savedUrl.isNotEmpty) {
-      baseUrl = savedUrl;
-    }
-    if (useLocalEngine) {
-      try {
-        await _localEngine.init();
-      } catch (_) {
-        useLocalEngine = false;
-      }
-    }
+    useLocalEngine = false;
   }
 
   Future<void> setConnectionMode({required bool offline, String? serverUrl}) async {

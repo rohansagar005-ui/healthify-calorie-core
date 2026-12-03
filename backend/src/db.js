@@ -315,6 +315,51 @@ ensureColumns(
 );
 
 const { createFirestoreSync } = require('./firestoreSync');
+
+// Seed curated True Elements & popular clean-label Indian/fitness brand foods into global_foods_cache
+try {
+  const brandFoodsPath = path.join(__dirname, '..', 'data', 'brand_foods.json');
+  if (fs.existsSync(brandFoodsPath)) {
+    const brandFoods = JSON.parse(fs.readFileSync(brandFoodsPath, 'utf8'));
+    if (Array.isArray(brandFoods)) {
+      const upsertBrand = appDb.prepare(
+        `INSERT OR REPLACE INTO global_foods_cache (
+          fdc_id, food_name, food_category, calories, protein, fats, carbs, fibre,
+          sugar, saturated_fats, cholesterol, sodium, calcium, iron, vitamin_c, vitamin_a, magnesium, zinc,
+          measure_name, measure_weight
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+      for (const b of brandFoods) {
+        if (!b?.fdc_id || !b?.food_name) continue;
+        upsertBrand.run(
+          Number(b.fdc_id),
+          String(b.food_name),
+          String(b.food_category || 'PF'),
+          Number(b.calories || 0),
+          Number(b.protein || 0),
+          Number(b.fats || 0),
+          Number(b.carbs || 0),
+          Number(b.fibre || 0),
+          b.sugar ?? null,
+          b.saturated_fats ?? null,
+          b.cholesterol ?? null,
+          b.sodium ?? null,
+          b.calcium ?? null,
+          b.iron ?? null,
+          b.vitamin_c ?? null,
+          b.vitamin_a ?? null,
+          b.magnesium ?? null,
+          b.zinc ?? null,
+          String(b.measure_name || 'serve'),
+          Number(b.measure_weight || 100)
+        );
+      }
+    }
+  }
+} catch (err) {
+  console.warn('[db] Could not seed brand_foods.json:', err.message);
+}
+
 const firestoreSync = createFirestoreSync({ appDb });
 
 module.exports = { foodsDb, appDb, firestoreSync };

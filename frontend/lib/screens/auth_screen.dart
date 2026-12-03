@@ -103,52 +103,42 @@ class _AuthScreenState extends State<AuthScreen> with SingleTickerProviderStateM
               child: Column(
                 children: [
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    mainAxisAlignment: MainAxisAlignment.end,
                     children: [
-                      IconButton(
+                      IconButton.filledTonal(
                         tooltip: 'Toggle Light/Dark',
                         onPressed: () => widget.themeController.setMode(
                           isDark ? ThemeMode.light : ThemeMode.dark,
                         ),
                         icon: Icon(isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined),
                       ),
-                      const SizedBox(width: 8),
-                      Flexible(
-                        child: TextButton.icon(
-                          onPressed: () => showConnectionSettingsDialog(
-                            context,
-                            widget.api,
-                            onUpdated: () => setState(() {}),
-                          ),
-                          icon: const Icon(Icons.dns_outlined, size: 18),
-                          label: Text(
-                            widget.api.useLocalEngine ? 'Offline Mode' : Uri.tryParse(widget.api.baseUrl)?.host ?? widget.api.baseUrl,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 12),
-                          ),
-                        ),
-                      ),
                     ],
                   ),
+                  const SizedBox(height: 6),
                   Container(
-                    padding: const EdgeInsets.all(14),
+                    padding: const EdgeInsets.all(6),
                     decoration: BoxDecoration(
-                      gradient: LinearGradient(colors: [cs.primary, cs.secondary]),
-                      shape: BoxShape.circle,
+                      borderRadius: BorderRadius.circular(26),
+                      boxShadow: [
+                        BoxShadow(
+                          color: cs.primary.withValues(alpha: 0.24),
+                          blurRadius: 24,
+                          offset: const Offset(0, 10),
+                        ),
+                      ],
                     ),
-                    child: const Icon(Icons.local_fire_department_rounded, size: 40, color: Colors.white),
+                    child: const NutriPulseLogo(size: 80, borderRadius: 22),
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 14),
                   const Text(
-                    'Healthify Calorie Core',
-                    style: TextStyle(fontSize: 25, fontWeight: FontWeight.w800),
+                    'NutriPulse',
+                    style: TextStyle(fontSize: 28, fontWeight: FontWeight.w900, letterSpacing: -0.5),
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    '16,810+ Foods · 2,292 Workouts · Fasting, Water, Sleep & Weight',
+                    'Smart Calorie & Macro Coach · Indian & Global Foods',
                     textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant),
+                    style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant, fontWeight: FontWeight.w500),
                   ),
                   const SizedBox(height: 18),
                   Card(
@@ -179,7 +169,7 @@ class _AuthScreenState extends State<AuthScreen> with SingleTickerProviderStateM
                             const SizedBox(height: 12),
                           ],
                           SizedBox(
-                            height: 290,
+                            height: 280,
                             child: TabBarView(
                               controller: _tabs,
                               children: [
@@ -190,23 +180,6 @@ class _AuthScreenState extends State<AuthScreen> with SingleTickerProviderStateM
                           ),
                         ],
                       ),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  TextButton.icon(
-                    onPressed: () => showConnectionSettingsDialog(
-                      context,
-                      widget.api,
-                      onUpdated: () => setState(() {}),
-                    ),
-                    icon: Icon(widget.api.useLocalEngine ? Icons.offline_pin_outlined : Icons.cloud_outlined, size: 18),
-                    label: Text(
-                      widget.api.useLocalEngine
-                          ? 'On-Device Mode (Free Offline) · Configure'
-                          : 'Server: ${widget.api.baseUrl} · Change',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 12),
                     ),
                   ),
                 ],
@@ -245,19 +218,6 @@ class _AuthScreenState extends State<AuthScreen> with SingleTickerProviderStateM
             child: Text(_loading ? 'Signing in...' : 'Sign In'),
           ),
         ),
-        if (widget.api.useLocalEngine) ...[
-          const SizedBox(height: 8),
-          TextButton(
-            onPressed: _loading
-                ? null
-                : () {
-                    _emailCtrl.text = 'demo@healthifycore.local';
-                    _passwordCtrl.text = 'password123';
-                    _submitLogin();
-                  },
-            child: const Text('Quick Offline Demo Login'),
-          ),
-        ],
       ],
     );
   }

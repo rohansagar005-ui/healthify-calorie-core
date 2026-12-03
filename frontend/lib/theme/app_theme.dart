@@ -2,7 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 enum AppThemePreset {
-  emerald('emerald', 'Healthify Emerald', Color(0xFF0FA968), Color(0xFFFF6B35)),
+  emerald('emerald', 'NutriPulse Emerald', Color(0xFF0FA968), Color(0xFFFF6B35)),
   ocean('ocean', 'Ocean Teal', Color(0xFF0D9488), Color(0xFFF59E0B)),
   plum('plum', 'Midnight Plum', Color(0xFF7C3AED), Color(0xFFF43F5E)),
   sunset('sunset', 'Sunset Citrus', Color(0xFFEA580C), Color(0xFF0D9488));
@@ -98,8 +98,21 @@ class ThemeController extends ChangeNotifier {
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       ),
       navigationBarTheme: NavigationBarThemeData(
+        height: 68,
         backgroundColor: cardColor,
         indicatorColor: _preset.primary.withValues(alpha: 0.16),
+        labelTextStyle: WidgetStateProperty.resolveWith(
+          (states) => TextStyle(
+            fontSize: 12,
+            fontWeight: states.contains(WidgetState.selected) ? FontWeight.w700 : FontWeight.w500,
+          ),
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        ),
       ),
       navigationRailTheme: NavigationRailThemeData(
         backgroundColor: cardColor,

@@ -1,8 +1,6 @@
 import 'dart:math' as math;
-import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import '../models/models.dart';
-import '../services/api_client.dart';
 
 class CalorieRing extends StatelessWidget {
   final double consumed;
@@ -599,56 +597,42 @@ class _MacroTile extends StatelessWidget {
   }
 }
 
-Future<void> showConnectionSettingsDialog(
-  BuildContext context,
-  ApiClient api, {
-  VoidCallback? onUpdated,
-}) async {
-  var offline = api.useLocalEngine;
-  final urlCtrl = TextEditingController(text: api.baseUrl);
-  final saved = await showDialog<bool>(
-    context: context,
-    builder: (ctx) => StatefulBuilder(
-      builder: (ctx, setState) => AlertDialog(
-        title: const Text('Backend Mode & Server URL'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (!kIsWeb)
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('On-Device Offline Mode (\$0 Free)'),
-                subtitle: const Text('Runs 16,810 foods & 2,292 workouts directly on your phone with zero cloud cost.'),
-                value: offline,
-                onChanged: (v) => setState(() => offline = v),
-              ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: urlCtrl,
-              enabled: kIsWeb || !offline,
-              decoration: const InputDecoration(
-                labelText: 'Remote Backend URL',
-                hintText: 'http://192.168.1.10:4000',
-              ),
+class NutriPulseLogo extends StatelessWidget {
+  final double size;
+  final double borderRadius;
+
+  const NutriPulseLogo({
+    super.key,
+    this.size = 64,
+    this.borderRadius = 18,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(borderRadius),
+      child: Image.asset(
+        'assets/images/nutripulse_logo.png',
+        width: size,
+        height: size,
+        fit: BoxFit.cover,
+        errorBuilder: (_, _, _) => Container(
+          width: size,
+          height: size,
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: [cs.primary, cs.secondary],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
             ),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          FilledButton(
-            onPressed: () async {
-              await api.setConnectionMode(offline: offline, serverUrl: urlCtrl.text);
-              if (ctx.mounted) Navigator.pop(ctx, true);
-            },
-            child: const Text('Save'),
+            borderRadius: BorderRadius.circular(borderRadius),
           ),
-        ],
+          child: Icon(Icons.monitor_heart_rounded, color: Colors.white, size: size * 0.56),
+        ),
       ),
-    ),
-  );
-  urlCtrl.dispose();
-  if (saved == true) onUpdated?.call();
+    );
+  }
 }
 
 class FoodAvatarThumb extends StatelessWidget {

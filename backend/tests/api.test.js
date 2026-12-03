@@ -366,6 +366,11 @@ test('workouts, saved meals, water, weight, sleep, steps, and fasting trackers',
   assert.equal(snapMl.data.mode, 'ml_kit_vision');
   assert.ok(snapMl.data.items.some((f) => /banana/i.test(f.food_name)));
 
+  const brandSearch = await req('GET', '/api/v1/foods/search?q=True%20Elements&include_global=true', null, accessToken);
+  assert.equal(brandSearch.status, 200);
+  assert.ok(brandSearch.data.items.some((f) => /True Elements Rolled Oats/i.test(f.food_name)));
+  assert.ok(brandSearch.data.items.some((f) => /True Elements.*Muesli/i.test(f.food_name)));
+
   const streaksRes = await req('GET', '/api/v1/trackers/streaks', null, accessToken);
   assert.equal(streaksRes.status, 200);
   assert.ok(Array.isArray(streaksRes.data.badges));

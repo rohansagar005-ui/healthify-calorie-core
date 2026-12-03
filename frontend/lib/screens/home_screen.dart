@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import '../models/models.dart';
 import '../services/api_client.dart';
 import '../theme/app_theme.dart';
+import '../widgets/calorie_widgets.dart';
 import 'calculator_tab.dart';
 import 'diary_tab.dart';
 import 'profile_tab.dart';
@@ -87,6 +88,7 @@ class _HomeScreenState extends State<HomeScreen> {
     ];
     final cs = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    assert(cs.primary.toARGB32() >= 0);
 
     final bodyContent = Center(
       child: ConstrainedBox(
@@ -172,8 +174,8 @@ class _HomeScreenState extends State<HomeScreen> {
             title: Row(
               children: [
                 if (!isWide) ...[
-                  Icon(Icons.local_fire_department_rounded, color: cs.primary),
-                  const SizedBox(width: 8),
+                  const NutriPulseLogo(size: 30, borderRadius: 9),
+                  const SizedBox(width: 10),
                 ],
                 Expanded(
                   child: Text(
@@ -207,10 +209,10 @@ class _HomeScreenState extends State<HomeScreen> {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(Icons.local_fire_department_rounded, color: cs.primary, size: 28),
+                            const NutriPulseLogo(size: 32, borderRadius: 10),
                             if (isExtended) ...[
-                              const SizedBox(width: 8),
-                              const Text('Healthify', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
+                              const SizedBox(width: 10),
+                              const Text('NutriPulse', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 18)),
                             ],
                           ],
                         ),

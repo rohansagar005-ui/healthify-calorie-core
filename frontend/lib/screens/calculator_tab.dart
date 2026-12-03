@@ -543,7 +543,7 @@ class _CalculatorTabState extends State<CalculatorTab> {
                         controller: _searchCtrl,
                         onChanged: _onQueryChanged,
                         decoration: InputDecoration(
-                          hintText: 'Search 16k local + 400k+ USDA global foods...',
+                          hintText: 'Search Indian, True Elements & 3M+ global foods...',
                           prefixIcon: const Icon(Icons.search),
                           suffixIcon: _searchCtrl.text.isNotEmpty
                               ? IconButton(
@@ -582,7 +582,7 @@ class _CalculatorTabState extends State<CalculatorTab> {
                       _catChip('PF', 'Packaged'),
                       _catChip('RF', 'Restaurant'),
                       FilterChip(
-                        label: const Text('+ Global 400k Foods'),
+                        label: const Text('+ Global & Brand Foods'),
                         selected: _includeGlobal,
                         onSelected: (v) {
                           setState(() => _includeGlobal = v);

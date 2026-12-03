@@ -184,77 +184,143 @@ function formatGlobalFood(row) {
   };
 }
 
-async function searchGlobalUsdaFoods(q, limit = 12) {
+function numericIdFromCode(codeStr) {
+  let h = 2166136261;
+  for (let i = 0; i < codeStr.length; i++) {
+    h ^= codeStr.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return 100000000 + (Math.abs(h) % 800000000);
+}
+
+async function searchGlobalUsdaFoods(q, limit = 15) {
   const cleanQ = String(q || '').trim();
   if (!cleanQ) return [];
   const tokens = cleanQ.split(/\s+/).filter(Boolean);
   const where = tokens.map(() => 'food_name LIKE ?').join(' AND ');
+  const orderSql = `CASE WHEN lower(food_name) LIKE lower(?) THEN 0 ELSE 1 END ASC, fdc_id DESC`;
   const cached = appDb
-    .prepare(`SELECT * FROM global_foods_cache WHERE ${where} LIMIT ?`)
-    .all(...tokens.map((t) => `%${t}%`), limit);
+    .prepare(`SELECT * FROM global_foods_cache WHERE ${where} ORDER BY ${orderSql} LIMIT ?`)
+    .all(...tokens.map((t) => `%${t}%`), `${cleanQ}%`, limit);
   if (cached.length >= 6 || process.env.NODE_ENV === 'test') {
     return cached.map(formatGlobalFood);
   }
 
-  try {
+  const insert = appDb.prepare(
+    `INSERT OR IGNORE INTO global_foods_cache (
+      fdc_id, food_name, food_category, calories, protein, fats, carbs, fibre,
+      sugar, saturated_fats, cholesterol, sodium, calcium, iron, vitamin_c, vitamin_a, magnesium, zinc,
+      measure_name, measure_weight
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  );
+
+  const fetchUsda = async () => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 4500);
-    const url = `https://api.nal.usda.gov/fdc/v1/foods/search?api_key=${encodeURIComponent(config.usdaApiKey)}&query=${encodeURIComponent(cleanQ)}&pageSize=${limit}`;
-    const resp = await fetch(url, { signal: controller.signal });
-    clearTimeout(timer);
-    if (!resp.ok) return cached.map(formatGlobalFood);
-    const data = await resp.json();
-    const list = Array.isArray(data?.foods) ? data.foods : [];
-    const insert = appDb.prepare(
-      `INSERT OR IGNORE INTO global_foods_cache (
-        fdc_id, food_name, food_category, calories, protein, fats, carbs, fibre,
-        sugar, saturated_fats, cholesterol, sodium, calcium, iron, vitamin_c, vitamin_a, magnesium, zinc,
-        measure_name, measure_weight
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    );
+    try {
+      const url = `https://api.nal.usda.gov/fdc/v1/foods/search?api_key=${encodeURIComponent(config.usdaApiKey)}&query=${encodeURIComponent(cleanQ)}&pageSize=${limit}`;
+      const resp = await fetch(url, { signal: controller.signal });
+      if (!resp.ok) return;
+      const data = await resp.json();
+      const list = Array.isArray(data?.foods) ? data.foods : [];
+      for (const item of list) {
+        if (!item?.fdcId || !item?.description) continue;
+        const nutrients = new Map((item.foodNutrients || []).map((n) => [String(n.nutrientNumber || ''), Number(n.value || 0)]));
+        const kcal = nutrients.get('208') ?? 0;
+        const p = nutrients.get('203') ?? 0;
+        const f = nutrients.get('204') ?? 0;
+        const c = nutrients.get('205') ?? 0;
+        const fib = nutrients.get('291') ?? 0;
+        const brand = item.brandOwner || item.brandName;
+        const fullName = brand && !String(item.description).toLowerCase().includes(String(brand).toLowerCase())
+          ? `${item.description} (${brand})`
+          : String(item.description);
+        const serveWeight = Number(item.servingSize) > 0 ? Number(item.servingSize) : 100;
+        const serveName = item.servingSizeUnit ? `${serveWeight}${item.servingSizeUnit}` : '100g';
 
-    for (const item of list) {
-      if (!item?.fdcId || !item?.description) continue;
-      const nutrients = new Map((item.foodNutrients || []).map((n) => [String(n.nutrientNumber || ''), Number(n.value || 0)]));
-      const kcal = nutrients.get('208') ?? 0;
-      const p = nutrients.get('203') ?? 0;
-      const f = nutrients.get('204') ?? 0;
-      const c = nutrients.get('205') ?? 0;
-      const fib = nutrients.get('291') ?? 0;
-      const brand = item.brandOwner || item.brandName;
-      const fullName = brand && !String(item.description).toLowerCase().includes(String(brand).toLowerCase())
-        ? `${item.description} (${brand})`
-        : String(item.description);
-      const serveWeight = Number(item.servingSize) > 0 ? Number(item.servingSize) : 100;
-      const serveName = item.servingSizeUnit ? `${serveWeight}${item.servingSizeUnit}` : '100g';
-
-      insert.run(
-        Number(item.fdcId),
-        fullName,
-        brand ? 'PF' : 'I',
-        round2(kcal),
-        round2(p),
-        round2(f),
-        round2(c),
-        round2(fib),
-        nutrients.has('269') ? round2(nutrients.get('269')) : null,
-        nutrients.has('606') ? round2(nutrients.get('606')) : null,
-        nutrients.has('601') ? round2(nutrients.get('601')) : null,
-        nutrients.has('307') ? round2(nutrients.get('307')) : null,
-        nutrients.has('301') ? round2(nutrients.get('301')) : null,
-        nutrients.has('303') ? round2(nutrients.get('303')) : null,
-        nutrients.has('401') ? round2(nutrients.get('401')) : null,
-        nutrients.has('320') ? round2(nutrients.get('320')) : null,
-        nutrients.has('304') ? round2(nutrients.get('304')) : null,
-        nutrients.has('309') ? round2(nutrients.get('309')) : null,
-        serveName,
-        serveWeight
-      );
+        insert.run(
+          Number(item.fdcId),
+          fullName,
+          brand ? 'PF' : 'I',
+          round2(kcal),
+          round2(p),
+          round2(f),
+          round2(c),
+          round2(fib),
+          nutrients.has('269') ? round2(nutrients.get('269')) : null,
+          nutrients.has('606') ? round2(nutrients.get('606')) : null,
+          nutrients.has('601') ? round2(nutrients.get('601')) : null,
+          nutrients.has('307') ? round2(nutrients.get('307')) : null,
+          nutrients.has('301') ? round2(nutrients.get('301')) : null,
+          nutrients.has('303') ? round2(nutrients.get('303')) : null,
+          nutrients.has('401') ? round2(nutrients.get('401')) : null,
+          nutrients.has('320') ? round2(nutrients.get('320')) : null,
+          nutrients.has('304') ? round2(nutrients.get('304')) : null,
+          nutrients.has('309') ? round2(nutrients.get('309')) : null,
+          serveName,
+          serveWeight
+        );
+      }
+    } finally {
+      clearTimeout(timer);
     }
+  };
 
+  const fetchOpenFoodFacts = async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4500);
+    try {
+      const url = `https://world.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(cleanQ)}&search_simple=1&action=process&json=1&page_size=${limit}&fields=code,product_name,brands,nutriments,serving_size`;
+      const resp = await fetch(url, {
+        signal: controller.signal,
+        headers: { 'User-Agent': 'NutriPulse/1.0 (nutrition tracker)' },
+      });
+      if (!resp.ok) return;
+      const data = await resp.json();
+      const products = Array.isArray(data?.products) ? data.products : [];
+      for (const p of products) {
+        const pname = String(p?.product_name || '').trim();
+        if (!pname) continue;
+        const n = p.nutriments || {};
+        const kcal = Number(n['energy-kcal_100g'] || (n.energy_100g ? Number(n.energy_100g) / 4.184 : 0));
+        if (!kcal && !n.proteins_100g && !n.carbohydrates_100g) continue;
+        const brand = String(p.brands || '').split(',')[0].trim();
+        const fullName = brand && !pname.toLowerCase().includes(brand.toLowerCase()) ? `${brand} ${pname}` : pname;
+        const serveGrams = Number(String(p.serving_size || '').match(/(\d+(?:\.\d+)?)\s*g/i)?.[1] || 100);
+        const fdcId = numericIdFromCode(String(p.code || fullName));
+        insert.run(
+          fdcId,
+          fullName,
+          'PF',
+          round2(kcal),
+          round2(Number(n.proteins_100g || 0)),
+          round2(Number(n.fat_100g || 0)),
+          round2(Number(n.carbohydrates_100g || 0)),
+          round2(Number(n.fiber_100g || 0)),
+          n.sugars_100g != null ? round2(Number(n.sugars_100g)) : null,
+          n['saturated-fat_100g'] != null ? round2(Number(n['saturated-fat_100g'])) : null,
+          null,
+          n.sodium_100g != null ? round2(Number(n.sodium_100g) * 1000) : null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          p.serving_size ? String(p.serving_size).slice(0, 30) : 'serve',
+          serveGrams > 0 ? serveGrams : 100
+        );
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  try {
+    await Promise.allSettled([fetchUsda(), fetchOpenFoodFacts()]);
     const updated = appDb
-      .prepare(`SELECT * FROM global_foods_cache WHERE ${where} LIMIT ?`)
-      .all(...tokens.map((t) => `%${t}%`), limit);
+      .prepare(`SELECT * FROM global_foods_cache WHERE ${where} ORDER BY ${orderSql} LIMIT ?`)
+      .all(...tokens.map((t) => `%${t}%`), `${cleanQ}%`, limit);
     return updated.map(formatGlobalFood);
   } catch (_) {
     return cached.map(formatGlobalFood);
@@ -382,8 +448,13 @@ router.get('/search', requireAuth, async (req, res) => {
   const catalogFormatted = searchCatalogRows(q, mealType, category, limit, offset);
 
   let globalFormatted = [];
-  if (q.length >= 2 && offset === 0 && !category && (includeGlobal || catalogFormatted.length < 10)) {
-    globalFormatted = await searchGlobalUsdaFoods(q, 15);
+  if (q.length >= 2 && offset === 0 && (!category || category === 'PF') && (includeGlobal || catalogFormatted.length < 10)) {
+    globalFormatted = await searchGlobalUsdaFoods(q, 18);
+  } else if (!q && offset === 0 && (!category || category === 'PF')) {
+    const featuredBrands = appDb
+      .prepare(`SELECT * FROM global_foods_cache WHERE fdc_id BETWEEN 9000001 AND 9000010 ORDER BY fdc_id ASC LIMIT 4`)
+      .all();
+    globalFormatted = featuredBrands.map(formatGlobalFood);
   }
 
   const combined = [...customFormatted, ...catalogFormatted, ...globalFormatted];
@@ -489,42 +560,77 @@ router.get('/barcode/:code', requireAuth, async (req, res) => {
   }
 });
 
+function extractJsonObject(rawText) {
+  const cleaned = String(rawText || '')
+    .trim()
+    .replace(/^```json\s*/i, '')
+    .replace(/^```\s*/i, '')
+    .replace(/```$/i, '')
+    .trim();
+  const firstBrace = cleaned.indexOf('{');
+  const lastBrace = cleaned.lastIndexOf('}');
+  const jsonSlice = firstBrace >= 0 && lastBrace > firstBrace ? cleaned.slice(firstBrace, lastBrace + 1) : cleaned;
+  return JSON.parse(jsonSlice);
+}
+
 async function detectFoodWithGemini(imageBase64, mimeType, hint, overrideKey = '') {
-  const apiKey = String(overrideKey || process.env.GEMINI_API_KEY || '').trim();
-  if (!apiKey || !imageBase64) return null;
+  const apiKey = String(overrideKey || process.env.GEMINI_API_KEY || config.geminiApiKey || '').trim();
+  if (!apiKey || !imageBase64) return { result: null, error: null };
 
-  const prompt = `Identify the main food item(s) in this photo${hint ? ` (user hint: ${hint})` : ''}.
+  const cleanBase64 = String(imageBase64).replace(/^data:[^;]+;base64,/i, '').trim();
+  const prompt = `Identify every food item or packaged product visible in this photo${hint ? ` (context: ${hint})` : ''}.
+If it is an Indian meal (e.g. Masala Dosa, Paneer Tikka, Dal Tadka, Roti, Poha, Idli, Biryani) or a packaged brand (e.g. True Elements, Yoga Bar, Pintola), name the exact dish or product.
 Reply strictly in valid JSON with this shape:
-{"detected_label":"short food name","search_terms":["primary food","alt term"],"estimated_grams":150,"confidence":0.88,"notes":"short serving note"}`;
+{"detected_label":"short dish or product name","search_terms":["primary food","secondary food","alt search term"],"estimated_grams":150,"confidence":0.88,"notes":"short serving note"}`;
 
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [
-          {
-            parts: [
-              { text: prompt },
+  let lastError = null;
+  for (const model of ['gemini-2.5-flash', 'gemini-2.0-flash']) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 14000);
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            contents: [
               {
-                inlineData: {
-                  mimeType: mimeType || 'image/jpeg',
-                  data: imageBase64,
-                },
+                parts: [
+                  { text: prompt },
+                  {
+                    inlineData: {
+                      mimeType: mimeType || 'image/jpeg',
+                      data: cleanBase64,
+                    },
+                  },
+                ],
               },
             ],
-          },
-        ],
-        generationConfig: { responseMimeType: 'application/json' },
-      }),
+            generationConfig: { responseMimeType: 'application/json' },
+          }),
+        }
+      );
+      clearTimeout(timer);
+      if (!res.ok) {
+        const errTxt = await res.text().catch(() => '');
+        lastError = `${model} (${res.status}): ${errTxt.slice(0, 140)}`;
+        continue;
+      }
+      const json = await res.json();
+      const text = json?.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!text) {
+        lastError = `${model} returned empty candidate`;
+        continue;
+      }
+      const parsed = extractJsonObject(text);
+      return { result: parsed, error: null };
+    } catch (err) {
+      lastError = err.message;
     }
-  );
-  if (!res.ok) return null;
-  const json = await res.json();
-  const text = json?.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (!text) return null;
-  return JSON.parse(text);
+  }
+  return { result: null, error: lastError };
 }
 
 /**
@@ -587,25 +693,27 @@ router.post('/snap-analyze', requireAuth, async (req, res) => {
     let terms = [];
     let confidence = 0.6;
     let notes = '';
+    let geminiError = null;
 
-    try {
-      const combinedHint = [hint, ...mlLabels].filter(Boolean).join(', ');
-      const ai = await detectFoodWithGemini(image_base64, mime_type, combinedHint, gemini_api_key);
-      if (ai && Array.isArray(ai.search_terms) && ai.search_terms.length > 0) {
-        mode = 'ai_vision';
-        detectedLabel = String(ai.detected_label || ai.search_terms[0]);
-        terms = ai.search_terms.map((t) => String(t).trim()).filter(Boolean);
-        confidence = Number(ai.confidence || 0.85);
-        notes = String(ai.notes || 'Detected by Gemini Vision');
-      }
-    } catch (_) {}
+    const combinedHint = [hint, ...mlLabels].filter(Boolean).join(', ');
+    const { result: ai, error: gErr } = await detectFoodWithGemini(image_base64, mime_type, combinedHint, gemini_api_key);
+    geminiError = gErr;
+    if (ai && Array.isArray(ai.search_terms) && ai.search_terms.length > 0) {
+      mode = 'ai_vision';
+      detectedLabel = String(ai.detected_label || ai.search_terms[0]);
+      terms = ai.search_terms.map((t) => String(t).trim()).filter(Boolean);
+      confidence = Number(ai.confidence || 0.85);
+      notes = String(ai.notes || 'Detected by Gemini Vision');
+    }
 
     if (terms.length === 0 && mlLabels.length > 0) {
       mode = 'ml_kit_vision';
       detectedLabel = mlLabels.slice(0, 2).join(' · ');
       terms = [...mlLabels, ifHint(hint)].filter(Boolean);
       confidence = 0.82;
-      notes = 'Identified on-device via Google ML Kit Vision';
+      notes = geminiError
+        ? `On-device ML Kit Vision (Gemini fallback note: ${geminiError})`
+        : 'Identified on-device via Google ML Kit Vision';
     }
 
     if (terms.length === 0) {
@@ -614,7 +722,7 @@ router.post('/snap-analyze', requireAuth, async (req, res) => {
       detectedLabel = local.detectedLabel;
       terms = local.terms;
       confidence = local.confidence;
-      notes = local.notes;
+      notes = geminiError ? `${local.notes} (Gemini note: ${geminiError})` : local.notes;
     }
 
     const seenIds = new Set();
@@ -627,17 +735,16 @@ router.post('/snap-analyze', requireAuth, async (req, res) => {
           matched.push(h);
         }
       }
-      if (matched.length >= 12) break;
-    }
-
-    if (matched.length < 4 && terms.length > 0) {
-      const usdaHits = await searchGlobalUsdaFoods(terms[0], 6);
-      for (const u of usdaHits) {
-        if (!seenIds.has(u.food_id)) {
-          seenIds.add(u.food_id);
-          matched.push(u);
+      if (matched.length < 12) {
+        const brandAndGlobal = await searchGlobalUsdaFoods(term, 4);
+        for (const g of brandAndGlobal) {
+          if (!seenIds.has(g.food_id)) {
+            seenIds.add(g.food_id);
+            matched.push(g);
+          }
         }
       }
+      if (matched.length >= 12) break;
     }
 
     return res.json({
@@ -645,6 +752,7 @@ router.post('/snap-analyze', requireAuth, async (req, res) => {
       detected_label: detectedLabel,
       confidence,
       notes,
+      gemini_configured: Boolean(String(process.env.GEMINI_API_KEY || config.geminiApiKey || '').trim()),
       items: matched.slice(0, 12),
     });
   } catch (err) {

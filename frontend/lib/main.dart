@@ -50,7 +50,7 @@ class _HealthifyCalorieAppState extends State<HealthifyCalorieApp> {
     return ListenableBuilder(
       listenable: _themeController,
       builder: (context, _) => MaterialApp(
-        title: 'Healthify Calorie Core',
+        title: 'NutriPulse',
         debugShowCheckedModeBanner: false,
         theme: _themeController.buildTheme(Brightness.light),
         darkTheme: _themeController.buildTheme(Brightness.dark),

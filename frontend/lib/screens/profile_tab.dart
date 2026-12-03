@@ -2,7 +2,6 @@ import 'package:material_ui/material_ui.dart';
 import '../models/models.dart';
 import '../services/api_client.dart';
 import '../theme/app_theme.dart';
-import '../widgets/calorie_widgets.dart';
 
 class ProfileTab extends StatefulWidget {
   final ApiClient api;
@@ -318,26 +317,6 @@ class _ProfileTabState extends State<ProfileTab> {
                   ),
                 ),
               ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        Card(
-          child: ListTile(
-            leading: Icon(widget.api.useLocalEngine ? Icons.offline_pin_outlined : Icons.dns_outlined, color: cs.primary),
-            title: Text(widget.api.useLocalEngine ? 'On-Device Offline Mode (\$0 Free)' : 'Remote Server Mode'),
-            subtitle: Text(
-              widget.api.useLocalEngine
-                  ? 'All 16,810 foods & 2,292 workouts stored locally'
-                  : widget.api.baseUrl,
-            ),
-            trailing: TextButton(
-              onPressed: () => showConnectionSettingsDialog(
-                context,
-                widget.api,
-                onUpdated: () => setState(() {}),
-              ),
-              child: const Text('Change'),
             ),
           ),
         ),

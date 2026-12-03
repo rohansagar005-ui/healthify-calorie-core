@@ -17,14 +17,15 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  testWidgets('renders auth screen when unauthenticated', (tester) async {
+  testWidgets('renders branded NutriPulse auth screen without server switcher UI', (tester) async {
     await tester.pumpWidget(const HealthifyCalorieApp());
     await tester.pumpAndSettle();
 
-    expect(find.text('Healthify Calorie Core'), findsOneWidget);
+    expect(find.text('NutriPulse'), findsOneWidget);
     expect(find.text('Login'), findsOneWidget);
     expect(find.text('Sign Up'), findsOneWidget);
     expect(find.text('OTP'), findsNothing);
+    expect(find.textContaining('Server:'), findsNothing);
   });
 
   testWidgets('FoodCalculatorSheet computes scaled calories accurately', (tester) async {
