@@ -356,6 +356,7 @@ class ApiClient {
         'hint': ?hint,
         if (detectedLabels != null && detectedLabels.isNotEmpty) 'detected_labels': detectedLabels,
         if (savedKey != null && savedKey.isNotEmpty) 'gemini_api_key': savedKey,
+        'gemini_model': 'gemini-4-hydrogen',
         'meal_type': mealType,
       },
     );

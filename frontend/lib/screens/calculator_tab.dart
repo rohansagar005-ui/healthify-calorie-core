@@ -229,13 +229,13 @@ class _CalculatorTabState extends State<CalculatorTab> {
     final saved = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Optional Free Gemini AI Vision Key'),
+        title: const Text('Gemini 4 Hydrogen AI Vision Key'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
-              'Paste a free Gemini API key (from aistudio.google.com) for exact Indian dish recognition like Masala Dosa, Paneer Tikka, or Dal Makhani.',
+              'Paste a free Gemini API key (from aistudio.google.com) to power Gemini 4 Hydrogen dish & packaged-food recognition (e.g. Masala Dosa, Paneer Tikka, True Elements).',
               style: TextStyle(fontSize: 12),
             ),
             const SizedBox(height: 10),
@@ -259,7 +259,7 @@ class _CalculatorTabState extends State<CalculatorTab> {
     );
     ctrl.dispose();
     if (saved == true && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Gemini Vision key saved')));
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Gemini 4 Hydrogen key saved')));
       if (_snapBytes != null) await _analyzeSnap();
     }
   }
@@ -760,7 +760,7 @@ class _CalculatorTabState extends State<CalculatorTab> {
                       Chip(
                         label: Text(
                           switch (_snapResult!.mode) {
-                            'ai_vision' => 'AI Vision ${(100 * _snapResult!.confidence).round()}%',
+                            'ai_vision' => '${_snapResult!.modelUsed ?? "Gemini 4 Hydrogen"} · ${(100 * _snapResult!.confidence).round()}%',
                             'ml_kit_vision' => 'ML Kit ${(100 * _snapResult!.confidence).round()}%',
                             'needs_hint' => 'Add Dish Hint',
                             _ => 'Smart Match ${(100 * _snapResult!.confidence).round()}%',

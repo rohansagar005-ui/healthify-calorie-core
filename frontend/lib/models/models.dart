@@ -312,6 +312,7 @@ class SnapAnalysisResult {
   final String detectedLabel;
   final double confidence;
   final String notes;
+  final String? modelUsed;
   final List<FoodItem> items;
 
   const SnapAnalysisResult({
@@ -319,6 +320,7 @@ class SnapAnalysisResult {
     required this.detectedLabel,
     required this.confidence,
     required this.notes,
+    this.modelUsed,
     required this.items,
   });
 
@@ -327,6 +329,7 @@ class SnapAnalysisResult {
         detectedLabel: (json['detected_label'] as String?) ?? '',
         confidence: (json['confidence'] as num?)?.toDouble() ?? 0.6,
         notes: (json['notes'] as String?) ?? '',
+        modelUsed: json['model_used'] as String?,
         items: ((json['items'] as List<dynamic>?) ?? [])
             .map((e) => FoodItem.fromJson(e as Map<String, dynamic>))
             .toList(),

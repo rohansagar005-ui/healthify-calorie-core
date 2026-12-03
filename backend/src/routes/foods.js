@@ -573,9 +573,45 @@ function extractJsonObject(rawText) {
   return JSON.parse(jsonSlice);
 }
 
-async function detectFoodWithGemini(imageBase64, mimeType, hint, overrideKey = '') {
+async function discoverGeminiVisionModels(apiKey) {
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`,
+      { signal: controller.signal }
+    );
+    clearTimeout(timer);
+    if (!res.ok) return [];
+    const data = await res.json();
+    const models = Array.isArray(data?.models) ? data.models : [];
+    const usable = models
+      .filter((m) => {
+        const name = String(m?.name || '').toLowerCase();
+        const methods = Array.isArray(m?.supportedGenerationMethods) ? m.supportedGenerationMethods : [];
+        if (!methods.includes('generateContent')) return false;
+        if (/embedding|imagen|veo|tts|aqa|2\.0-flash|1\.5/.test(name)) return false;
+        return name.includes('gemini');
+      })
+      .map((m) => String(m.name).replace(/^models\//, ''));
+    usable.sort((a, b) => {
+      const score = (n) =>
+        (n.includes('4-hydrogen') ? 100 : 0) +
+        (n.includes('gemini-4') ? 80 : 0) +
+        (n.includes('gemini-3') ? 60 : 0) +
+        (n.includes('2.5-flash') ? 40 : 0) +
+        (n.includes('flash') ? 15 : 0);
+      return score(b) - score(a);
+    });
+    return usable.slice(0, 4);
+  } catch (_) {
+    return [];
+  }
+}
+
+async function detectFoodWithGemini(imageBase64, mimeType, hint, overrideKey = '', preferredModel = '') {
   const apiKey = String(overrideKey || process.env.GEMINI_API_KEY || config.geminiApiKey || '').trim();
-  if (!apiKey || !imageBase64) return { result: null, error: null };
+  if (!apiKey || !imageBase64) return { result: null, error: null, modelUsed: null };
 
   const cleanBase64 = String(imageBase64).replace(/^data:[^;]+;base64,/i, '').trim();
   const prompt = `Identify every food item or packaged product visible in this photo${hint ? ` (context: ${hint})` : ''}.
@@ -583,54 +619,78 @@ If it is an Indian meal (e.g. Masala Dosa, Paneer Tikka, Dal Tadka, Roti, Poha, 
 Reply strictly in valid JSON with this shape:
 {"detected_label":"short dish or product name","search_terms":["primary food","secondary food","alt search term"],"estimated_grams":150,"confidence":0.88,"notes":"short serving note"}`;
 
-  let lastError = null;
-  for (const model of ['gemini-2.5-flash', 'gemini-2.0-flash']) {
-    try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 14000);
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: controller.signal,
-          body: JSON.stringify({
-            contents: [
-              {
-                parts: [
-                  { text: prompt },
-                  {
-                    inlineData: {
-                      mimeType: mimeType || 'image/jpeg',
-                      data: cleanBase64,
+  const initialCandidates = [
+    String(preferredModel || '').trim(),
+    String(process.env.GEMINI_MODEL || '').trim(),
+    'gemini-4-hydrogen',
+    'gemini-2.5-flash',
+    'gemini-2.5-pro',
+  ].filter(Boolean);
+  const tried = new Set();
+  const errors = [];
+
+  const tryModels = async (modelList) => {
+    for (const model of modelList) {
+      if (!model || tried.has(model)) continue;
+      tried.add(model);
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 14000);
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal,
+            body: JSON.stringify({
+              contents: [
+                {
+                  parts: [
+                    { text: prompt },
+                    {
+                      inlineData: {
+                        mimeType: mimeType || 'image/jpeg',
+                        data: cleanBase64,
+                      },
                     },
-                  },
-                ],
-              },
-            ],
-            generationConfig: { responseMimeType: 'application/json' },
-          }),
+                  ],
+                },
+              ],
+              generationConfig: { responseMimeType: 'application/json' },
+            }),
+          }
+        );
+        clearTimeout(timer);
+        if (!res.ok) {
+          const errTxt = await res.text().catch(() => '');
+          errors.push(`${model} (${res.status}): ${errTxt.slice(0, 110)}`);
+          continue;
         }
-      );
-      clearTimeout(timer);
-      if (!res.ok) {
-        const errTxt = await res.text().catch(() => '');
-        lastError = `${model} (${res.status}): ${errTxt.slice(0, 140)}`;
-        continue;
+        const json = await res.json();
+        const text = json?.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (!text) {
+          errors.push(`${model} returned empty candidate`);
+          continue;
+        }
+        const parsed = extractJsonObject(text);
+        return { result: parsed, error: null, modelUsed: model };
+      } catch (err) {
+        errors.push(`${model}: ${err.message}`);
       }
-      const json = await res.json();
-      const text = json?.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (!text) {
-        lastError = `${model} returned empty candidate`;
-        continue;
-      }
-      const parsed = extractJsonObject(text);
-      return { result: parsed, error: null };
-    } catch (err) {
-      lastError = err.message;
     }
+    return null;
+  };
+
+  const firstAttempt = await tryModels(initialCandidates);
+  if (firstAttempt) return firstAttempt;
+
+  const discovered = await discoverGeminiVisionModels(apiKey);
+  if (discovered.length > 0) {
+    const secondAttempt = await tryModels(discovered);
+    if (secondAttempt) return secondAttempt;
   }
-  return { result: null, error: lastError };
+
+  return { result: null, error: errors[errors.length - 1] || 'Gemini detection failed', modelUsed: null };
 }
 
 /**
@@ -677,6 +737,7 @@ router.post('/snap-analyze', requireAuth, async (req, res) => {
       hint = '',
       detected_labels = [],
       gemini_api_key = '',
+      gemini_model = 'gemini-4-hydrogen',
       meal_type = 'L',
     } = req.body || {};
 
@@ -696,14 +757,20 @@ router.post('/snap-analyze', requireAuth, async (req, res) => {
     let geminiError = null;
 
     const combinedHint = [hint, ...mlLabels].filter(Boolean).join(', ');
-    const { result: ai, error: gErr } = await detectFoodWithGemini(image_base64, mime_type, combinedHint, gemini_api_key);
+    const { result: ai, error: gErr, modelUsed } = await detectFoodWithGemini(
+      image_base64,
+      mime_type,
+      combinedHint,
+      gemini_api_key,
+      gemini_model
+    );
     geminiError = gErr;
     if (ai && Array.isArray(ai.search_terms) && ai.search_terms.length > 0) {
       mode = 'ai_vision';
       detectedLabel = String(ai.detected_label || ai.search_terms[0]);
       terms = ai.search_terms.map((t) => String(t).trim()).filter(Boolean);
       confidence = Number(ai.confidence || 0.85);
-      notes = String(ai.notes || 'Detected by Gemini Vision');
+      notes = String(ai.notes || `Detected by Gemini Vision (${modelUsed || 'gemini-4-hydrogen'})`);
     }
 
     if (terms.length === 0 && mlLabels.length > 0) {
@@ -752,6 +819,7 @@ router.post('/snap-analyze', requireAuth, async (req, res) => {
       detected_label: detectedLabel,
       confidence,
       notes,
+      model_used: modelUsed || null,
       gemini_configured: Boolean(String(process.env.GEMINI_API_KEY || config.geminiApiKey || '').trim()),
       items: matched.slice(0, 12),
     });
