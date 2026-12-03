@@ -1,4 +1,5 @@
 const express = require('express');
+const config = require('../config');
 const { foodsDb, appDb } = require('../db');
 const { requireAuth } = require('../middleware/auth');
 const {
@@ -130,6 +131,136 @@ function formatCustomFood(row) {
   };
 }
 
+function formatGlobalFood(row) {
+  const fId = -Math.abs(Number(row.fdc_id));
+  const defWeight = Number(row.measure_weight || 100);
+  const defMeasure = {
+    measure_id: null,
+    food_id: fId,
+    measure_name: row.measure_name || 'serve',
+    measure_weight: defWeight,
+    measure_volume: -1,
+    measure_rank: 1,
+  };
+  const measures = [
+    defMeasure,
+    {
+      measure_id: null,
+      food_id: fId,
+      measure_name: '100 grams',
+      measure_weight: 100.0,
+      measure_volume: -1,
+      measure_rank: 2,
+    },
+    {
+      measure_id: null,
+      food_id: fId,
+      measure_name: 'grams',
+      measure_weight: 1.0,
+      measure_volume: -1,
+      measure_rank: 3,
+    },
+  ];
+  const microsPer100g = resolveMicrosPer100g(row);
+  return {
+    food_id: fId,
+    is_custom_food: false,
+    food_name: row.food_name,
+    canonical_food_name: row.food_name,
+    food_category: row.food_category || 'PF',
+    food_group: classifyFoodGroup(row.food_name, row.food_category || 'PF'),
+    image_url: null,
+    calories_per_100g: round2(row.calories),
+    protein_per_100g: round2(row.protein),
+    fats_per_100g: round2(row.fats),
+    carbs_per_100g: round2(row.carbs),
+    fibre_per_100g: round2(row.fibre),
+    micros_per_100g: microsPer100g,
+    micro_targets: MICRO_RDA_TARGETS,
+    default_measure: defMeasure,
+    default_serving_nutrition: calculateFoodNutrition(row, 1, defWeight),
+    measures,
+    pfcf: getPFCFRatioBalance(row),
+  };
+}
+
+async function searchGlobalUsdaFoods(q, limit = 12) {
+  const cleanQ = String(q || '').trim();
+  if (!cleanQ) return [];
+  const tokens = cleanQ.split(/\s+/).filter(Boolean);
+  const where = tokens.map(() => 'food_name LIKE ?').join(' AND ');
+  const cached = appDb
+    .prepare(`SELECT * FROM global_foods_cache WHERE ${where} LIMIT ?`)
+    .all(...tokens.map((t) => `%${t}%`), limit);
+  if (cached.length >= 6 || process.env.NODE_ENV === 'test') {
+    return cached.map(formatGlobalFood);
+  }
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4500);
+    const url = `https://api.nal.usda.gov/fdc/v1/foods/search?api_key=${encodeURIComponent(config.usdaApiKey)}&query=${encodeURIComponent(cleanQ)}&pageSize=${limit}`;
+    const resp = await fetch(url, { signal: controller.signal });
+    clearTimeout(timer);
+    if (!resp.ok) return cached.map(formatGlobalFood);
+    const data = await resp.json();
+    const list = Array.isArray(data?.foods) ? data.foods : [];
+    const insert = appDb.prepare(
+      `INSERT OR IGNORE INTO global_foods_cache (
+        fdc_id, food_name, food_category, calories, protein, fats, carbs, fibre,
+        sugar, saturated_fats, cholesterol, sodium, calcium, iron, vitamin_c, vitamin_a, magnesium, zinc,
+        measure_name, measure_weight
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+
+    for (const item of list) {
+      if (!item?.fdcId || !item?.description) continue;
+      const nutrients = new Map((item.foodNutrients || []).map((n) => [String(n.nutrientNumber || ''), Number(n.value || 0)]));
+      const kcal = nutrients.get('208') ?? 0;
+      const p = nutrients.get('203') ?? 0;
+      const f = nutrients.get('204') ?? 0;
+      const c = nutrients.get('205') ?? 0;
+      const fib = nutrients.get('291') ?? 0;
+      const brand = item.brandOwner || item.brandName;
+      const fullName = brand && !String(item.description).toLowerCase().includes(String(brand).toLowerCase())
+        ? `${item.description} (${brand})`
+        : String(item.description);
+      const serveWeight = Number(item.servingSize) > 0 ? Number(item.servingSize) : 100;
+      const serveName = item.servingSizeUnit ? `${serveWeight}${item.servingSizeUnit}` : '100g';
+
+      insert.run(
+        Number(item.fdcId),
+        fullName,
+        brand ? 'PF' : 'I',
+        round2(kcal),
+        round2(p),
+        round2(f),
+        round2(c),
+        round2(fib),
+        nutrients.has('269') ? round2(nutrients.get('269')) : null,
+        nutrients.has('606') ? round2(nutrients.get('606')) : null,
+        nutrients.has('601') ? round2(nutrients.get('601')) : null,
+        nutrients.has('307') ? round2(nutrients.get('307')) : null,
+        nutrients.has('301') ? round2(nutrients.get('301')) : null,
+        nutrients.has('303') ? round2(nutrients.get('303')) : null,
+        nutrients.has('401') ? round2(nutrients.get('401')) : null,
+        nutrients.has('320') ? round2(nutrients.get('320')) : null,
+        nutrients.has('304') ? round2(nutrients.get('304')) : null,
+        nutrients.has('309') ? round2(nutrients.get('309')) : null,
+        serveName,
+        serveWeight
+      );
+    }
+
+    const updated = appDb
+      .prepare(`SELECT * FROM global_foods_cache WHERE ${where} LIMIT ?`)
+      .all(...tokens.map((t) => `%${t}%`), limit);
+    return updated.map(formatGlobalFood);
+  } catch (_) {
+    return cached.map(formatGlobalFood);
+  }
+}
+
 function searchCatalogRows(q, mealType = 'B', category = null, limit = 40, offset = 0) {
   const relCol = MEAL_RELEVANCE_COLUMN[mealType] || 'food_relevance_breakfast';
   const cleanQ = String(q || '').trim();
@@ -227,12 +358,13 @@ function searchCatalogRows(q, mealType = 'B', category = null, limit = 40, offse
   return rows.map((r) => formatCatalogFood(r, measureMap.get(r.food_id) || []));
 }
 
-router.get('/search', requireAuth, (req, res) => {
+router.get('/search', requireAuth, async (req, res) => {
   const q = String(req.query.q || '').trim();
   const mealType = String(req.query.meal_type || 'B').trim().toUpperCase();
   const category = req.query.category ? String(req.query.category).trim().toUpperCase() : null;
   const limit = Math.min(Math.max(Number(req.query.limit || 40), 1), 80);
   const offset = Math.max(Number(req.query.offset || 0), 0);
+  const includeGlobal = req.query.include_global === 'true';
 
   const customRows = q
     ? appDb
@@ -249,11 +381,17 @@ router.get('/search', requireAuth, (req, res) => {
   const customFormatted = offset === 0 ? customRows.map(formatCustomFood) : [];
   const catalogFormatted = searchCatalogRows(q, mealType, category, limit, offset);
 
+  let globalFormatted = [];
+  if (q.length >= 2 && offset === 0 && !category && (includeGlobal || catalogFormatted.length < 10)) {
+    globalFormatted = await searchGlobalUsdaFoods(q, 15);
+  }
+
+  const combined = [...customFormatted, ...catalogFormatted, ...globalFormatted];
   return res.json({
     query: q,
     meal_type: mealType,
-    count: customFormatted.length + catalogFormatted.length,
-    items: [...customFormatted, ...catalogFormatted],
+    count: combined.length,
+    items: combined,
   });
 });
 
@@ -350,8 +488,8 @@ router.get('/barcode/:code', requireAuth, async (req, res) => {
   }
 });
 
-async function detectFoodWithGemini(imageBase64, mimeType, hint) {
-  const apiKey = process.env.GEMINI_API_KEY;
+async function detectFoodWithGemini(imageBase64, mimeType, hint, overrideKey = '') {
+  const apiKey = String(overrideKey || process.env.GEMINI_API_KEY || '').trim();
   if (!apiKey || !imageBase64) return null;
 
   const prompt = `Identify the main food item(s) in this photo${hint ? ` (user hint: ${hint})` : ''}.
@@ -414,28 +552,12 @@ function inferLocalSnapTerms({ hint, filename, imageBase64 }) {
     };
   }
 
-  // Deterministic visual byte-signature bucket across popular meals when an unlabeled photo is snapped
-  let hash = 0;
-  if (imageBase64) {
-    const sample = imageBase64.slice(0, 512);
-    for (let i = 0; i < sample.length; i++) {
-      hash = (hash * 31 + sample.charCodeAt(i)) >>> 0;
-    }
-  }
-  const buckets = [
-    { label: 'Parantha / Flatbread Meal', terms: ['Parantha', 'Roti', 'Curd'] },
-    { label: 'Rice / Biryani Bowl', terms: ['Biryani', 'Steamed Rice', 'Dal'] },
-    { label: 'Idli / Dosa South Indian Plate', terms: ['Idli', 'Masala Dosa', 'Sambar'] },
-    { label: 'Oats / Fruit Breakfast Bowl', terms: ['Oats', 'Banana', 'Apple'] },
-    { label: 'Paneer / Curry Meal', terms: ['Paneer', 'Dal Tadka', 'Chapati'] },
-    { label: 'Grilled Chicken / Protein Plate', terms: ['Chicken', 'Boiled Egg', 'Salad'] },
-  ];
-  const pick = buckets[hash % buckets.length];
   return {
-    detectedLabel: pick.label,
-    terms: pick.terms,
-    confidence: 0.55,
-    notes: 'Local visual-signature match (add a quick hint or set GEMINI_API_KEY for AI vision)',
+    mode: 'needs_hint',
+    detectedLabel: 'Type dish name or paste free Gemini key for photo AI',
+    terms: ['Roti', 'Rice', 'Dal', 'Boiled Egg', 'Paneer', 'Chicken'],
+    confidence: 0.25,
+    notes: 'No food name/ML tag or Gemini API key was present for this image; type the dish name above or tap common foods below.',
   };
 }
 
@@ -446,10 +568,16 @@ router.post('/snap-analyze', requireAuth, async (req, res) => {
       mime_type = 'image/jpeg',
       filename = '',
       hint = '',
+      detected_labels = [],
+      gemini_api_key = '',
       meal_type = 'L',
     } = req.body || {};
 
-    if (!image_base64 && !hint) {
+    const mlLabels = Array.isArray(detected_labels)
+      ? detected_labels.map((s) => String(s).trim()).filter(Boolean)
+      : [];
+
+    if (!image_base64 && !hint && mlLabels.length === 0) {
       return res.status(400).json({ error: 'Provide an image or a food hint' });
     }
 
@@ -460,7 +588,8 @@ router.post('/snap-analyze', requireAuth, async (req, res) => {
     let notes = '';
 
     try {
-      const ai = await detectFoodWithGemini(image_base64, mime_type, hint);
+      const combinedHint = [hint, ...mlLabels].filter(Boolean).join(', ');
+      const ai = await detectFoodWithGemini(image_base64, mime_type, combinedHint, gemini_api_key);
       if (ai && Array.isArray(ai.search_terms) && ai.search_terms.length > 0) {
         mode = 'ai_vision';
         detectedLabel = String(ai.detected_label || ai.search_terms[0]);
@@ -470,8 +599,17 @@ router.post('/snap-analyze', requireAuth, async (req, res) => {
       }
     } catch (_) {}
 
+    if (terms.length === 0 && mlLabels.length > 0) {
+      mode = 'ml_kit_vision';
+      detectedLabel = mlLabels.slice(0, 2).join(' · ');
+      terms = [...mlLabels, ifHint(hint)].filter(Boolean);
+      confidence = 0.82;
+      notes = 'Identified on-device via Google ML Kit Vision';
+    }
+
     if (terms.length === 0) {
       const local = inferLocalSnapTerms({ hint, filename, imageBase64: image_base64 });
+      if (local.mode) mode = local.mode;
       detectedLabel = local.detectedLabel;
       terms = local.terms;
       confidence = local.confidence;
@@ -491,6 +629,16 @@ router.post('/snap-analyze', requireAuth, async (req, res) => {
       if (matched.length >= 12) break;
     }
 
+    if (matched.length < 4 && terms.length > 0) {
+      const usdaHits = await searchGlobalUsdaFoods(terms[0], 6);
+      for (const u of usdaHits) {
+        if (!seenIds.has(u.food_id)) {
+          seenIds.add(u.food_id);
+          matched.push(u);
+        }
+      }
+    }
+
     return res.json({
       mode,
       detected_label: detectedLabel,
@@ -502,6 +650,10 @@ router.post('/snap-analyze', requireAuth, async (req, res) => {
     return res.status(500).json({ error: err.message });
   }
 });
+
+function ifHint(h) {
+  return String(h || '').trim();
+}
 
 router.get('/custom/list', requireAuth, (req, res) => {
   const rows = appDb
@@ -606,6 +758,15 @@ router.post('/calculate', requireAuth, (req, res) => {
         resolvedWeight = Number(foodRow.measure_weight || 100);
         resolvedMeasureName = foodRow.measure_name || 'serve';
       }
+    } else if (Number(food_id) < 0) {
+      foodRow = appDb
+        .prepare('SELECT * FROM global_foods_cache WHERE fdc_id = ?')
+        .get(Math.abs(Number(food_id)));
+      if (!foodRow) return res.status(404).json({ error: 'Global food not found' });
+      if (!resolvedWeight) {
+        resolvedWeight = Number(foodRow.measure_weight || 100);
+        resolvedMeasureName = foodRow.measure_name || 'serve';
+      }
     } else {
       foodRow = foodsDb
         .prepare(
@@ -670,6 +831,14 @@ router.get('/:id', requireAuth, (req, res) => {
       .get(foodId, req.user.id);
     if (!custom) return res.status(404).json({ error: 'Custom food not found' });
     return res.json({ food: formatCustomFood(custom) });
+  }
+
+  if (foodId < 0) {
+    const globalFood = appDb
+      .prepare('SELECT * FROM global_foods_cache WHERE fdc_id = ?')
+      .get(Math.abs(foodId));
+    if (!globalFood) return res.status(404).json({ error: 'Global food not found' });
+    return res.json({ food: formatGlobalFood(globalFood) });
   }
 
   const row = foodsDb

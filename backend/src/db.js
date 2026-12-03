@@ -252,6 +252,30 @@ appDb.exec(`
   );
 
   CREATE INDEX IF NOT EXISTS idx_progress_photos_user_date ON progress_photos(user_id, diary_date DESC);
+
+  CREATE TABLE IF NOT EXISTS global_foods_cache (
+    fdc_id INTEGER PRIMARY KEY,
+    food_name TEXT NOT NULL,
+    food_category TEXT NOT NULL DEFAULT 'PF',
+    calories REAL NOT NULL DEFAULT 0,
+    protein REAL NOT NULL DEFAULT 0,
+    fats REAL NOT NULL DEFAULT 0,
+    carbs REAL NOT NULL DEFAULT 0,
+    fibre REAL NOT NULL DEFAULT 0,
+    sugar REAL DEFAULT NULL,
+    saturated_fats REAL DEFAULT NULL,
+    cholesterol REAL DEFAULT NULL,
+    sodium REAL DEFAULT NULL,
+    calcium REAL DEFAULT NULL,
+    iron REAL DEFAULT NULL,
+    vitamin_c REAL DEFAULT NULL,
+    vitamin_a REAL DEFAULT NULL,
+    magnesium REAL DEFAULT NULL,
+    zinc REAL DEFAULT NULL,
+    measure_name TEXT NOT NULL DEFAULT 'serve',
+    measure_weight REAL NOT NULL DEFAULT 100,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
 `);
 
 function ensureColumns(table, cols) {

@@ -5,6 +5,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import '../models/models.dart';
 import '../services/api_client.dart';
+import '../services/ml_food_labeler.dart';
 import '../widgets/calorie_widgets.dart';
 
 enum _FoodsSection { search, snap, plan, meals }
@@ -44,11 +45,13 @@ class _CalculatorTabState extends State<CalculatorTab> {
   _FoodsSection _section = _FoodsSection.search;
   String? _error;
   String _category = '';
+  bool _includeGlobal = true;
   late String _mealType;
 
   // Snap Food Photo state
   Uint8List? _snapBytes;
   String? _snapFilename;
+  List<String> _mlDetectedLabels = [];
   bool _analyzingSnap = false;
   SnapAnalysisResult? _snapResult;
   final Set<int> _selectedSnapIds = {};
@@ -115,6 +118,7 @@ class _CalculatorTabState extends State<CalculatorTab> {
         query: query.trim(),
         mealType: _mealType,
         category: _category.isEmpty ? null : _category,
+        includeGlobal: _includeGlobal && query.trim().length >= 2,
         limit: pageSize,
         offset: append ? _offset : 0,
       );
@@ -189,9 +193,11 @@ class _CalculatorTabState extends State<CalculatorTab> {
       final file = await _picker.pickImage(source: source, maxWidth: 1200, imageQuality: 85);
       if (file == null) return;
       final bytes = await file.readAsBytes();
+      final labels = await detectFoodLabelsFromPath(file.path);
       setState(() {
         _snapBytes = bytes;
         _snapFilename = file.name;
+        _mlDetectedLabels = labels;
       });
       await _analyzeSnap();
     } catch (e) {
@@ -201,8 +207,50 @@ class _CalculatorTabState extends State<CalculatorTab> {
     }
   }
 
+  Future<void> _configureGeminiKey() async {
+    final existing = await widget.api.getGeminiKey();
+    final ctrl = TextEditingController(text: existing ?? '');
+    if (!mounted) return;
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Optional Free Gemini AI Vision Key'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Paste a free Gemini API key (from aistudio.google.com) for exact Indian dish recognition like Masala Dosa, Paneer Tikka, or Dal Makhani.',
+              style: TextStyle(fontSize: 12),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: ctrl,
+              decoration: const InputDecoration(labelText: 'Gemini API Key (AIza...)'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () async {
+              await widget.api.setGeminiKey(ctrl.text);
+              if (ctx.mounted) Navigator.pop(ctx, true);
+            },
+            child: const Text('Save Key'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (saved == true && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Gemini Vision key saved')));
+      if (_snapBytes != null) await _analyzeSnap();
+    }
+  }
+
   Future<void> _analyzeSnap() async {
-    if (_snapBytes == null && _snapHintCtrl.text.trim().isEmpty) return;
+    if (_snapBytes == null && _snapHintCtrl.text.trim().isEmpty && _mlDetectedLabels.isEmpty) return;
     setState(() {
       _analyzingSnap = true;
       _error = null;
@@ -213,6 +261,7 @@ class _CalculatorTabState extends State<CalculatorTab> {
         mimeType: 'image/jpeg',
         filename: _snapFilename,
         hint: _snapHintCtrl.text.trim().isEmpty ? null : _snapHintCtrl.text.trim(),
+        detectedLabels: _mlDetectedLabels,
         mealType: _mealType,
       );
       if (mounted) {
@@ -494,7 +543,7 @@ class _CalculatorTabState extends State<CalculatorTab> {
                         controller: _searchCtrl,
                         onChanged: _onQueryChanged,
                         decoration: InputDecoration(
-                          hintText: 'Search all 16,810+ foods (e.g. egg boiled, paneer, dosa)...',
+                          hintText: 'Search 16k local + 400k+ USDA global foods...',
                           prefixIcon: const Icon(Icons.search),
                           suffixIcon: _searchCtrl.text.isNotEmpty
                               ? IconButton(
@@ -532,6 +581,16 @@ class _CalculatorTabState extends State<CalculatorTab> {
                       _catChip('I', 'Ingredients'),
                       _catChip('PF', 'Packaged'),
                       _catChip('RF', 'Restaurant'),
+                      FilterChip(
+                        label: const Text('+ Global 400k Foods'),
+                        selected: _includeGlobal,
+                        onSelected: (v) {
+                          setState(() => _includeGlobal = v);
+                          if (_searchCtrl.text.trim().length >= 2) {
+                            _runSearch(_searchCtrl.text);
+                          }
+                        },
+                      ),
                     ],
                   ),
                 ),
@@ -607,7 +666,26 @@ class _CalculatorTabState extends State<CalculatorTab> {
                     borderRadius: BorderRadius.circular(14),
                     child: Image.memory(_snapBytes!, height: 180, width: double.infinity, fit: BoxFit.cover),
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 10),
+                  if (_mlDetectedLabels.isNotEmpty) ...[
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: _mlDetectedLabels
+                          .map(
+                            (lbl) => ActionChip(
+                              avatar: const Icon(Icons.auto_awesome, size: 15),
+                              label: Text(lbl),
+                              onPressed: () {
+                                _snapHintCtrl.text = lbl;
+                                _analyzeSnap();
+                              },
+                            ),
+                          )
+                          .toList(),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
                 ],
                 TextField(
                   controller: _snapHintCtrl,
@@ -637,6 +715,11 @@ class _CalculatorTabState extends State<CalculatorTab> {
                       icon: const Icon(Icons.manage_search),
                       label: const Text('Detect Item'),
                     ),
+                    TextButton.icon(
+                      onPressed: _configureGeminiKey,
+                      icon: const Icon(Icons.key_outlined, size: 17),
+                      label: const Text('AI Vision Key'),
+                    ),
                   ],
                 ),
               ],
@@ -661,9 +744,12 @@ class _CalculatorTabState extends State<CalculatorTab> {
                       ),
                       Chip(
                         label: Text(
-                          _snapResult!.mode == 'ai_vision'
-                              ? 'AI Vision ${(100 * _snapResult!.confidence).round()}%'
-                              : 'Smart Match ${(100 * _snapResult!.confidence).round()}%',
+                          switch (_snapResult!.mode) {
+                            'ai_vision' => 'AI Vision ${(100 * _snapResult!.confidence).round()}%',
+                            'ml_kit_vision' => 'ML Kit ${(100 * _snapResult!.confidence).round()}%',
+                            'needs_hint' => 'Add Dish Hint',
+                            _ => 'Smart Match ${(100 * _snapResult!.confidence).round()}%',
+                          },
                           style: const TextStyle(fontSize: 11),
                         ),
                       ),

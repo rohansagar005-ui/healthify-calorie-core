@@ -1333,8 +1333,12 @@ class LocalApiEngine {
     final imgB64 = (b['image_base64'] ?? '').toString();
     final filename = (b['filename'] ?? '').toString();
     final hint = (b['hint'] ?? '').toString();
+    final mlLabels = ((b['detected_labels'] as List<dynamic>?) ?? [])
+        .map((e) => e.toString().trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
     final mealType = (b['meal_type'] ?? 'L').toString().toUpperCase();
-    if (imgB64.isEmpty && hint.isEmpty) {
+    if (imgB64.isEmpty && hint.isEmpty && mlLabels.isEmpty) {
       throw const LocalApiException(400, 'Provide an image or food hint');
     }
 
@@ -1349,35 +1353,30 @@ class LocalApiEngine {
         .where((t) => t.length >= 3 && !stopWords.contains(t) && !RegExp(r'^\d+$').hasMatch(t))
         .toList();
 
+    late String mode;
     late String detectedLabel;
     late List<String> terms;
     late double confidence;
     late String notes;
 
-    if (tokens.isNotEmpty) {
+    if (mlLabels.isNotEmpty) {
+      mode = 'ml_kit_vision';
+      detectedLabel = mlLabels.take(2).join(' · ');
+      terms = [...mlLabels, if (hint.trim().isNotEmpty) hint.trim()];
+      confidence = 0.82;
+      notes = 'Identified on-device via Google ML Kit Vision';
+    } else if (tokens.isNotEmpty) {
+      mode = 'local_smart_match';
       detectedLabel = tokens.join(' ');
       terms = [detectedLabel, ...tokens];
       confidence = 0.78;
       notes = 'Matched locally against HealthifyMe 16,810-food database';
     } else {
-      var hash = 0;
-      final sample = imgB64.length > 512 ? imgB64.substring(0, 512) : imgB64;
-      for (final cu in sample.codeUnits) {
-        hash = (hash * 31 + cu) & 0x7fffffff;
-      }
-      const buckets = [
-        ('Parantha / Flatbread Meal', ['Parantha', 'Roti', 'Curd']),
-        ('Rice / Biryani Bowl', ['Biryani', 'Steamed Rice', 'Dal']),
-        ('Idli / Dosa South Indian Plate', ['Idli', 'Masala Dosa', 'Sambar']),
-        ('Oats / Fruit Breakfast Bowl', ['Oats', 'Banana', 'Apple']),
-        ('Paneer / Curry Meal', ['Paneer', 'Dal Tadka', 'Chapati']),
-        ('Grilled Chicken / Protein Plate', ['Chicken', 'Boiled Egg', 'Salad']),
-      ];
-      final pick = buckets[hash % buckets.length];
-      detectedLabel = pick.$1;
-      terms = pick.$2;
-      confidence = 0.55;
-      notes = 'Offline Smart Match (type a dish hint above for exact food matching)';
+      mode = 'needs_hint';
+      detectedLabel = 'Type dish name or paste free Gemini key for photo AI';
+      terms = ['Roti', 'Rice', 'Dal', 'Boiled Egg', 'Paneer', 'Chicken'];
+      confidence = 0.25;
+      notes = 'Type the dish name above to match exact calories, or add a free Gemini AI key.';
     }
 
     final seenIds = <int>{};
@@ -1392,7 +1391,7 @@ class LocalApiEngine {
     }
 
     return {
-      'mode': 'local_smart_match',
+      'mode': mode,
       'detected_label': detectedLabel,
       'confidence': confidence,
       'notes': notes,

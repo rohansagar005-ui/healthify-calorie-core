@@ -33,6 +33,22 @@ function lookupFoodAndMeasure({ userId, foodId, isCustomFood, measureId, measure
     };
   }
 
+  if (Number(foodId) < 0) {
+    const gf = appDb
+      .prepare('SELECT * FROM global_foods_cache WHERE fdc_id = ?')
+      .get(Math.abs(Number(foodId)));
+    if (!gf) return null;
+    const weight = measureWeightOverride ? Number(measureWeightOverride) : Number(gf.measure_weight || 100);
+    const mName = measureNameOverride || gf.measure_name || 'serve';
+    return {
+      foodRow: gf,
+      foodName: gf.food_name,
+      measureId: null,
+      measureName: mName,
+      measureWeight: weight,
+    };
+  }
+
   const foodRow = foodsDb
     .prepare(
       `SELECT fn.food_id, fn.food_name, f.food_category, f.calories, f.protein, f.fats, f.carbs, f.fibre

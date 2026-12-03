@@ -26,6 +26,25 @@ function resolveItemNutrition(userId, item) {
     };
   }
 
+  if (Number(item.food_id) < 0) {
+    const gf = appDb
+      .prepare('SELECT * FROM global_foods_cache WHERE fdc_id = ?')
+      .get(Math.abs(Number(item.food_id)));
+    if (!gf) return null;
+    const weight = Number(item.measure_weight || gf.measure_weight || 100);
+    const nutr = calculateFoodNutrition(gf, quantity, weight);
+    return {
+      food_id: Number(item.food_id),
+      is_custom_food: false,
+      food_name: gf.food_name,
+      measure_id: null,
+      measure_name: item.measure_name || gf.measure_name || 'serve',
+      measure_weight: weight,
+      quantity,
+      ...nutr,
+    };
+  }
+
   const food = foodsDb
     .prepare(
       `SELECT fn.food_id, fn.food_name, f.calories, f.protein, f.fats, f.carbs, f.fibre

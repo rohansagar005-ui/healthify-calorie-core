@@ -24,7 +24,7 @@ void main() {
     expect(find.text('Healthify Calorie Core'), findsOneWidget);
     expect(find.text('Login'), findsOneWidget);
     expect(find.text('Sign Up'), findsOneWidget);
-    expect(find.text('OTP'), findsOneWidget);
+    expect(find.text('OTP'), findsNothing);
   });
 
   testWidgets('FoodCalculatorSheet computes scaled calories accurately', (tester) async {

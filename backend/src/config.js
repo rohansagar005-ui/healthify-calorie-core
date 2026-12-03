@@ -17,4 +17,5 @@ module.exports = {
   smtpFrom: process.env.EMAIL_FROM || process.env.SMTP_FROM || process.env.SMTP_USER || 'onboarding@resend.dev',
   resendApiKey: process.env.RESEND_API_KEY || '',
   brevoApiKey: process.env.BREVO_API_KEY || '',
+  usdaApiKey: process.env.USDA_API_KEY || 'DEMO_KEY',
 };

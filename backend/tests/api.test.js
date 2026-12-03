@@ -353,6 +353,19 @@ test('workouts, saved meals, water, weight, sleep, steps, and fasting trackers',
   const delPhoto = await req('DELETE', `/api/v1/trackers/progress-photos/${photoRes.data.photo.id}`, null, accessToken);
   assert.equal(delPhoto.status, 200);
 
+  const snapMl = await req(
+    'POST',
+    '/api/v1/foods/snap-analyze',
+    {
+      detected_labels: ['Banana', 'Fruit'],
+      meal_type: 'B',
+    },
+    accessToken
+  );
+  assert.equal(snapMl.status, 200);
+  assert.equal(snapMl.data.mode, 'ml_kit_vision');
+  assert.ok(snapMl.data.items.some((f) => /banana/i.test(f.food_name)));
+
   const streaksRes = await req('GET', '/api/v1/trackers/streaks', null, accessToken);
   assert.equal(streaksRes.status, 200);
   assert.ok(Array.isArray(streaksRes.data.badges));

@@ -307,6 +307,7 @@ class ApiClient {
     required String query,
     String mealType = 'B',
     String? category,
+    bool includeGlobal = false,
     int limit = 40,
     int offset = 0,
   }) async {
@@ -315,6 +316,7 @@ class ApiClient {
       'meal_type': mealType,
       'limit': '$limit',
       'offset': '$offset',
+      if (includeGlobal) 'include_global': 'true',
       if (category != null && category.isNotEmpty) 'category': category,
     };
     final qs = Uri(queryParameters: params).query;
@@ -337,13 +339,31 @@ class ApiClient {
     return FoodItem.fromJson(data['food'] as Map<String, dynamic>);
   }
 
+  Future<String?> getGeminiKey() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString('user_gemini_api_key');
+  }
+
+  Future<void> setGeminiKey(String? key) async {
+    final prefs = await SharedPreferences.getInstance();
+    final trimmed = key?.trim() ?? '';
+    if (trimmed.isEmpty) {
+      await prefs.remove('user_gemini_api_key');
+    } else {
+      await prefs.setString('user_gemini_api_key', trimmed);
+    }
+  }
+
   Future<SnapAnalysisResult> snapAnalyzeFood({
     String? imageBase64,
     String? mimeType,
     String? filename,
     String? hint,
+    List<String>? detectedLabels,
+    String? geminiApiKey,
     String mealType = 'L',
   }) async {
+    final savedKey = geminiApiKey ?? await getGeminiKey();
     final data = await _request(
       'POST',
       '/api/v1/foods/snap-analyze',
@@ -352,6 +372,8 @@ class ApiClient {
         'mime_type': ?mimeType,
         'filename': ?filename,
         'hint': ?hint,
+        if (detectedLabels != null && detectedLabels.isNotEmpty) 'detected_labels': detectedLabels,
+        if (savedKey != null && savedKey.isNotEmpty) 'gemini_api_key': savedKey,
         'meal_type': mealType,
       },
     );
