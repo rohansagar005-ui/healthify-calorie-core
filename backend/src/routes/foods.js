@@ -747,6 +747,7 @@ router.post('/snap-analyze', requireAuth, async (req, res) => {
       filename = '',
       hint = '',
       detected_labels = [],
+      ai_detection = null,
       gemini_api_key = '',
       gemini_model = 'gemini-4-hydrogen',
       meal_type = 'L',
@@ -756,7 +757,12 @@ router.post('/snap-analyze', requireAuth, async (req, res) => {
       ? detected_labels.map((s) => String(s).trim()).filter(Boolean)
       : [];
 
-    if (!image_base64 && !hint && mlLabels.length === 0) {
+    const hasClientAi =
+      ai_detection &&
+      Array.isArray(ai_detection.search_terms) &&
+      ai_detection.search_terms.length > 0;
+
+    if (!image_base64 && !hint && mlLabels.length === 0 && !hasClientAi) {
       return res.status(400).json({ error: 'Provide an image or a food hint' });
     }
 
@@ -766,22 +772,33 @@ router.post('/snap-analyze', requireAuth, async (req, res) => {
     let confidence = 0.6;
     let notes = '';
     let geminiError = null;
+    let modelUsed = null;
 
-    const combinedHint = [hint, ...mlLabels].filter(Boolean).join(', ');
-    const { result: ai, error: gErr, modelUsed } = await detectFoodWithGemini(
-      image_base64,
-      mime_type,
-      combinedHint,
-      gemini_api_key,
-      gemini_model
-    );
-    geminiError = gErr;
-    if (ai && Array.isArray(ai.search_terms) && ai.search_terms.length > 0) {
+    if (hasClientAi) {
       mode = 'ai_vision';
-      detectedLabel = String(ai.detected_label || ai.search_terms[0]);
-      terms = ai.search_terms.map((t) => String(t).trim()).filter(Boolean);
-      confidence = Number(ai.confidence || 0.85);
-      notes = String(ai.notes || `Detected by Gemini Vision (${modelUsed || 'gemini-4-hydrogen'})`);
+      detectedLabel = String(ai_detection.detected_label || ai_detection.search_terms[0]);
+      terms = ai_detection.search_terms.map((t) => String(t).trim()).filter(Boolean);
+      confidence = Number(ai_detection.confidence || 0.88);
+      modelUsed = String(ai_detection.model_used || 'gemini-4-hydrogen');
+      notes = String(ai_detection.notes || `Detected by Gemini Vision (${modelUsed})`);
+    } else {
+      const combinedHint = [hint, ...mlLabels].filter(Boolean).join(', ');
+      const { result: ai, error: gErr, modelUsed: srvModel } = await detectFoodWithGemini(
+        image_base64,
+        mime_type,
+        combinedHint,
+        gemini_api_key,
+        gemini_model
+      );
+      geminiError = gErr;
+      modelUsed = srvModel;
+      if (ai && Array.isArray(ai.search_terms) && ai.search_terms.length > 0) {
+        mode = 'ai_vision';
+        detectedLabel = String(ai.detected_label || ai.search_terms[0]);
+        terms = ai.search_terms.map((t) => String(t).trim()).filter(Boolean);
+        confidence = Number(ai.confidence || 0.85);
+        notes = String(ai.notes || `Detected by Gemini Vision (${modelUsed || 'gemini-4-hydrogen'})`);
+      }
     }
 
     if (terms.length === 0 && mlLabels.length > 0) {

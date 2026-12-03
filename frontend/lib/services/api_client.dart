@@ -345,19 +345,211 @@ class ApiClient {
     }
   }
 
+  Future<List<String>> _discoverGeminiModelsDirect(String apiKey) async {
+    try {
+      final uri = Uri.parse(
+        'https://generativelanguage.googleapis.com/v1beta/models?key=${Uri.encodeQueryComponent(apiKey)}&pageSize=100',
+      );
+      final resp = await _http.get(uri).timeout(const Duration(seconds: 7));
+      if (resp.statusCode != 200) return const [];
+      final decoded = jsonDecode(resp.body) as Map<String, dynamic>;
+      final models = (decoded['models'] as List<dynamic>?) ?? const [];
+      final skipRe = RegExp(
+        r'embedding|imagen|veo|tts|aqa|robotics|computer-use|deep-research|native-audio|dialog|live|2\.5-pro|2\.0|1\.5|1\.0|gemma',
+      );
+      final usable = <String>[];
+      for (final m in models) {
+        if (m is! Map) continue;
+        final rawName = (m['name'] ?? '').toString();
+        final lower = rawName.toLowerCase();
+        final methods = ((m['supportedGenerationMethods'] as List<dynamic>?) ?? const [])
+            .map((e) => e.toString())
+            .toList();
+        if (!methods.contains('generateContent')) continue;
+        if (!lower.contains('gemini') || skipRe.hasMatch(lower)) continue;
+        usable.add(rawName.replaceFirst(RegExp(r'^models/'), ''));
+      }
+      int score(String n) {
+        var s = 0;
+        if (n.contains('4-hydrogen')) s += 200;
+        if (n.contains('gemini-4')) s += 150;
+        if (n.contains('3.8-flash')) s += 120;
+        if (n.contains('3.5-flash')) s += 110;
+        if (n.contains('gemini-3')) s += 95;
+        if (n.contains('flash-latest')) s += 80;
+        if (n.contains('2.5-flash-lite')) s += 55;
+        if (n.contains('2.5-flash')) s += 45;
+        if (n.contains('flash')) s += 25;
+        if (n.contains('lite')) s -= 5;
+        if (n.contains('preview')) s -= 3;
+        return s;
+      }
+
+      usable.sort((a, b) => score(b).compareTo(score(a)));
+      return usable.take(10).toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<(String?, String?)> _verifyGeminiDirect(String apiKey) async {
+    final discovered = await _discoverGeminiModelsDirect(apiKey);
+    final candidates = <String>[
+      'gemini-4-hydrogen',
+      'gemini-4-hydrogen-preview',
+      ...discovered,
+      'gemini-3.8-flash',
+      'gemini-3.5-flash',
+      'gemini-3-flash-preview',
+      'gemini-flash-latest',
+      'gemini-2.5-flash',
+    ];
+    final tried = <String>{};
+    final errors = <String>[];
+    for (final model in candidates) {
+      if (model.isEmpty || !tried.add(model)) continue;
+      try {
+        final uri = Uri.parse(
+          'https://generativelanguage.googleapis.com/v1beta/models/${Uri.encodeComponent(model)}:generateContent?key=${Uri.encodeQueryComponent(apiKey)}',
+        );
+        final resp = await _http
+            .post(
+              uri,
+              headers: {'Content-Type': 'application/json'},
+              body: jsonEncode({
+                'contents': [
+                  {
+                    'parts': [
+                      {'text': 'Reply with OK'}
+                    ],
+                  }
+                ],
+              }),
+            )
+            .timeout(const Duration(seconds: 9));
+        if (resp.statusCode == 200) {
+          return (model, null);
+        }
+        errors.add('$model (${resp.statusCode}): ${resp.body.substring(0, resp.body.length.clamp(0, 120))}');
+      } catch (e) {
+        errors.add('$model: $e');
+      }
+    }
+    return (null, errors.take(2).join(' | '));
+  }
+
+  Future<Map<String, dynamic>?> _callGeminiDirectForFood({
+    required String apiKey,
+    required String imageBase64,
+    required String mimeType,
+    String? hint,
+    String? preferredModel,
+  }) async {
+    final discovered = await _discoverGeminiModelsDirect(apiKey);
+    final candidates = <String>[
+      if (preferredModel != null && preferredModel.trim().isNotEmpty) preferredModel.trim(),
+      'gemini-4-hydrogen',
+      'gemini-4-hydrogen-preview',
+      ...discovered,
+      'gemini-3.8-flash',
+      'gemini-3.5-flash',
+      'gemini-3-flash-preview',
+      'gemini-flash-latest',
+      'gemini-2.5-flash',
+    ];
+    final cleanB64 = imageBase64.replaceFirst(RegExp(r'^data:[^;]+;base64,', caseSensitive: false), '').trim();
+    final prompt = 'Identify every food item or packaged product visible in this photo'
+        '${hint != null && hint.trim().isNotEmpty ? ' (context: ${hint.trim()})' : ''}.\n'
+        'If it is an Indian meal (e.g. Masala Dosa, Paneer Tikka, Dal Tadka, Roti, Poha, Idli, Biryani) '
+        'or a packaged brand (e.g. True Elements, Yoga Bar, Pintola), name the exact dish or product.\n'
+        'Reply strictly in valid JSON with this shape:\n'
+        '{"detected_label":"short dish or product name","search_terms":["primary food","secondary food","alt search term"],"estimated_grams":150,"confidence":0.88,"notes":"short serving note"}';
+
+    final tried = <String>{};
+    for (final model in candidates) {
+      if (model.isEmpty || !tried.add(model)) continue;
+      try {
+        final uri = Uri.parse(
+          'https://generativelanguage.googleapis.com/v1beta/models/${Uri.encodeComponent(model)}:generateContent?key=${Uri.encodeQueryComponent(apiKey)}',
+        );
+        final resp = await _http
+            .post(
+              uri,
+              headers: {'Content-Type': 'application/json'},
+              body: jsonEncode({
+                'contents': [
+                  {
+                    'parts': [
+                      {'text': prompt},
+                      {
+                        'inlineData': {'mimeType': mimeType, 'data': cleanB64},
+                      },
+                    ],
+                  }
+                ],
+                'generationConfig': {'responseMimeType': 'application/json'},
+              }),
+            )
+            .timeout(const Duration(seconds: 15));
+        if (resp.statusCode != 200) continue;
+        final body = jsonDecode(resp.body) as Map<String, dynamic>;
+        final rawText = ((body['candidates'] as List?)?.firstOrNull?['content']?['parts'] as List?)
+            ?.firstOrNull?['text']
+            ?.toString();
+        if (rawText == null || rawText.trim().isEmpty) continue;
+        final cleaned = rawText
+            .trim()
+            .replaceFirst(RegExp(r'^```json\s*', caseSensitive: false), '')
+            .replaceFirst(RegExp(r'^```\s*'), '')
+            .replaceFirst(RegExp(r'```$'), '')
+            .trim();
+        final start = cleaned.indexOf('{');
+        final end = cleaned.lastIndexOf('}');
+        final slice = (start >= 0 && end > start) ? cleaned.substring(start, end + 1) : cleaned;
+        final parsed = jsonDecode(slice) as Map<String, dynamic>;
+        if (parsed['search_terms'] is List && (parsed['search_terms'] as List).isNotEmpty) {
+          return {
+            ...parsed,
+            'model_used': model,
+          };
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
   Future<String?> testAndSaveGeminiKey(String key) async {
     final trimmed = key.trim();
     if (trimmed.isEmpty) {
       await setGeminiKey('');
       return null;
     }
+    // Call Gemini directly from user's device first (avoids Render Singapore geo-blocking)
+    if (!_explicitHttpClient) {
+      final (directModel, directErr) = await _verifyGeminiDirect(trimmed);
+      if (directModel != null) {
+        await setGeminiKey(trimmed, activeModel: directModel);
+        return directModel;
+      }
+      // Also try backend in case device network blocked direct call
+      try {
+        final res = await _request(
+          'POST',
+          '/api/v1/foods/test-gemini-key',
+          body: {'gemini_api_key': trimmed, 'gemini_model': 'gemini-4-hydrogen'},
+        );
+        final activeModel = (res['active_model'] as String?) ?? 'gemini-4-hydrogen';
+        await setGeminiKey(trimmed, activeModel: activeModel);
+        return activeModel;
+      } catch (backendErr) {
+        final msg = (directErr != null && directErr.isNotEmpty) ? directErr : backendErr.toString();
+        throw ApiException(400, msg);
+      }
+    }
     final res = await _request(
       'POST',
       '/api/v1/foods/test-gemini-key',
-      body: {
-        'gemini_api_key': trimmed,
-        'gemini_model': 'gemini-4-hydrogen',
-      },
+      body: {'gemini_api_key': trimmed, 'gemini_model': 'gemini-4-hydrogen'},
     );
     final activeModel = (res['active_model'] as String?) ?? 'gemini-4-hydrogen';
     await setGeminiKey(trimmed, activeModel: activeModel);
@@ -375,16 +567,33 @@ class ApiClient {
   }) async {
     final savedKey = geminiApiKey ?? await getGeminiKey();
     final savedModel = await getGeminiModel();
+
+    Map<String, dynamic>? clientAi;
+    if (!_explicitHttpClient &&
+        savedKey != null &&
+        savedKey.isNotEmpty &&
+        imageBase64 != null &&
+        imageBase64.isNotEmpty) {
+      clientAi = await _callGeminiDirectForFood(
+        apiKey: savedKey,
+        imageBase64: imageBase64,
+        mimeType: mimeType ?? 'image/jpeg',
+        hint: [hint, ...(detectedLabels ?? const <String>[])].where((e) => e != null && e.trim().isNotEmpty).join(', '),
+        preferredModel: savedModel,
+      );
+    }
+
     final data = await _request(
       'POST',
       '/api/v1/foods/snap-analyze',
       body: {
-        'image_base64': ?imageBase64,
+        if (clientAi == null) 'image_base64': ?imageBase64,
         'mime_type': ?mimeType,
         'filename': ?filename,
         'hint': ?hint,
         if (detectedLabels != null && detectedLabels.isNotEmpty) 'detected_labels': detectedLabels,
-        if (savedKey != null && savedKey.isNotEmpty) 'gemini_api_key': savedKey,
+        'ai_detection': ?clientAi,
+        if (clientAi == null && savedKey != null && savedKey.isNotEmpty) 'gemini_api_key': savedKey,
         'gemini_model': (savedModel != null && savedModel.isNotEmpty) ? savedModel : 'gemini-4-hydrogen',
         'meal_type': mealType,
       },

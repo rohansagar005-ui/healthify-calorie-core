@@ -29,6 +29,26 @@ const _genericStopLabels = {
   'orange',
   'brown',
   'white',
+  'flesh',
+  'nail',
+  'finger',
+  'hand',
+  'thumb',
+  'wrist',
+  'skin',
+  'arm',
+  'palm',
+  'person',
+  'human',
+  'table',
+  'countertop',
+  'wood',
+  'desk',
+  'cutlery',
+  'spoon',
+  'fork',
+  'kitchenware',
+  'glassware',
 };
 
 Future<List<String>> detectFoodLabelsFromPath(String? filePath) async {
@@ -48,8 +68,7 @@ Future<List<String>> detectFoodLabelsFromPath(String? filePath) async {
         specific.add(text);
       }
     }
-    if (specific.isNotEmpty) return specific.take(5).toList();
-    return labels.map((l) => l.label.trim()).where((s) => s.isNotEmpty).take(3).toList();
+    return specific.take(5).toList();
   } catch (_) {
     return const [];
   } finally {
