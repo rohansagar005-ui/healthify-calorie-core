@@ -51,7 +51,12 @@ class _TrackersTabState extends State<TrackersTab> {
 
   Future<void> _addProgressPhoto(ImageSource source, TrackerDailyState t) async {
     try {
-      final picked = await _picker.pickImage(source: source, maxWidth: 960, imageQuality: 78);
+      final picked = await _picker.pickImage(
+        source: source,
+        maxWidth: 960,
+        imageQuality: 78,
+        requestFullMetadata: false,
+      );
       if (picked == null) return;
       final bytes = await picked.readAsBytes();
       final noteCtrl = TextEditingController();

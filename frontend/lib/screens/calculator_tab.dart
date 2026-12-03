@@ -189,20 +189,35 @@ class _CalculatorTabState extends State<CalculatorTab> {
   }
 
   Future<void> _pickAndAnalyzePhoto(ImageSource source) async {
+    XFile? file;
     try {
-      final file = await _picker.pickImage(source: source, maxWidth: 1200, imageQuality: 85);
-      if (file == null) return;
+      file = await _picker.pickImage(
+        source: source,
+        maxWidth: 1200,
+        imageQuality: 85,
+        requestFullMetadata: false,
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Photo pick failed: $e')));
+      }
+      return;
+    }
+    if (file == null) return;
+
+    try {
       final bytes = await file.readAsBytes();
       final labels = await detectFoodLabelsFromPath(file.path);
+      if (!mounted) return;
       setState(() {
         _snapBytes = bytes;
-        _snapFilename = file.name;
+        _snapFilename = file!.name;
         _mlDetectedLabels = labels;
       });
       await _analyzeSnap();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Photo pick failed: $e')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Photo analysis failed: $e')));
       }
     }
   }

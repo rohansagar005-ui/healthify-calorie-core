@@ -35,8 +35,9 @@ Future<List<String>> detectFoodLabelsFromPath(String? filePath) async {
   if (filePath == null || filePath.isEmpty) return const [];
   if (!Platform.isAndroid && !Platform.isIOS) return const [];
 
-  final labeler = ImageLabeler(options: ImageLabelerOptions(confidenceThreshold: 0.45));
+  ImageLabeler? labeler;
   try {
+    labeler = ImageLabeler(options: ImageLabelerOptions(confidenceThreshold: 0.45));
     final input = InputImage.fromFilePath(filePath);
     final labels = await labeler.processImage(input);
     final specific = <String>[];
@@ -52,6 +53,10 @@ Future<List<String>> detectFoodLabelsFromPath(String? filePath) async {
   } catch (_) {
     return const [];
   } finally {
-    await labeler.close();
+    if (labeler != null) {
+      try {
+        await labeler.close();
+      } catch (_) {}
+    }
   }
 }
