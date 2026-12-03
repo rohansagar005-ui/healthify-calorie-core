@@ -1,6 +1,6 @@
 const express = require('express');
 const config = require('../config');
-const { foodsDb, appDb } = require('../db');
+const { foodsDb, appDb, firestoreSync } = require('../db');
 const { requireAuth } = require('../middleware/auth');
 const {
   MICRO_RDA_TARGETS,
@@ -477,6 +477,7 @@ router.get('/barcode/:code', requireAuth, async (req, res) => {
           serveGrams > 0 ? serveGrams : 100
         );
       customRow = appDb.prepare('SELECT * FROM custom_foods WHERE id = ?').get(Number(info.lastInsertRowid));
+      await firestoreSync.upsertDoc('custom_foods', customRow);
     }
 
     const formatted = formatCustomFood(customRow);
@@ -662,7 +663,7 @@ router.get('/custom/list', requireAuth, (req, res) => {
   return res.json({ items: rows.map(formatCustomFood) });
 });
 
-router.post('/custom', requireAuth, (req, res) => {
+router.post('/custom', requireAuth, async (req, res) => {
   const {
     food_name,
     calories_per_100g,
@@ -719,14 +720,16 @@ router.post('/custom', requireAuth, (req, res) => {
     );
 
   const created = appDb.prepare('SELECT * FROM custom_foods WHERE id = ?').get(Number(result.lastInsertRowid));
+  await firestoreSync.upsertDoc('custom_foods', created);
   return res.status(201).json({ food: formatCustomFood(created) });
 });
 
-router.delete('/custom/:id', requireAuth, (req, res) => {
+router.delete('/custom/:id', requireAuth, async (req, res) => {
   const info = appDb
     .prepare('DELETE FROM custom_foods WHERE id = ? AND user_id = ?')
     .run(Number(req.params.id), req.user.id);
   if (info.changes === 0) return res.status(404).json({ error: 'Custom food not found' });
+  await firestoreSync.deleteDoc('custom_foods', req.params.id);
   return res.json({ ok: true });
 });
 

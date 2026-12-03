@@ -18,4 +18,8 @@ module.exports = {
   resendApiKey: process.env.RESEND_API_KEY || '',
   brevoApiKey: process.env.BREVO_API_KEY || '',
   usdaApiKey: process.env.USDA_API_KEY || 'DEMO_KEY',
+  adminSecret: process.env.ADMIN_SECRET || '',
+  firebaseServiceAccountJson: process.env.FIREBASE_SERVICE_ACCOUNT_JSON || '',
+  firebaseDatabaseId: process.env.FIREBASE_FIRESTORE_DATABASE_ID || '(default)',
+  firestorePrefix: process.env.FIRESTORE_COLLECTION_PREFIX || 'healthify_',
 };

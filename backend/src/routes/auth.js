@@ -3,7 +3,7 @@ const express = require('express');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const nodemailer = require('nodemailer');
-const { appDb } = require('../db');
+const { appDb, firestoreSync } = require('../db');
 const config = require('../config');
 const { requireAuth } = require('../middleware/auth');
 const { calculateBmrAndBudget } = require('../services/nutrition');
@@ -52,7 +52,7 @@ function sanitizeUser(row) {
   };
 }
 
-function upsertMealBudgets(userId, mealBudgets) {
+async function upsertMealBudgets(userId, mealBudgets) {
   const stmt = appDb.prepare(`
     INSERT INTO user_meal_preferences (
       user_id, meal_type, meal_type_int, display_name,
@@ -83,9 +83,15 @@ function upsertMealBudgets(userId, mealBudgets) {
       m.fibreBudget
     );
   }
+  if (firestoreSync.isEnabled()) {
+    const rows = appDb
+      .prepare('SELECT * FROM user_meal_preferences WHERE user_id = ?')
+      .all(userId);
+    await Promise.all(rows.map((r) => firestoreSync.upsertDoc('user_meal_preferences', r)));
+  }
 }
 
-function issueAuthTokens(user) {
+async function issueAuthTokens(user) {
   const accessToken = jwt.sign(
     { sub: String(user.id), email: user.email || null },
     config.jwtSecret,
@@ -100,9 +106,16 @@ function issueAuthTokens(user) {
   );
 
   const expiresAt = new Date(Date.now() + config.refreshTokenDays * 86400 * 1000).toISOString();
-  appDb
+  const info = appDb
     .prepare('INSERT INTO refresh_tokens (user_id, token_hash, expires_at) VALUES (?, ?, ?)')
     .run(user.id, hashToken(refreshJwt), expiresAt);
+
+  if (firestoreSync.isEnabled()) {
+    const tokenRow = appDb
+      .prepare('SELECT * FROM refresh_tokens WHERE id = ?')
+      .get(Number(info.lastInsertRowid));
+    await firestoreSync.upsertDoc('refresh_tokens', tokenRow);
+  }
 
   return { access_token: accessToken, refresh_token: refreshJwt, token_type: 'Bearer' };
 }
@@ -185,10 +198,11 @@ router.post('/signup', async (req, res) => {
       );
 
     const userId = Number(result.lastInsertRowid);
-    upsertMealBudgets(userId, budget.mealBudgets);
+    await upsertMealBudgets(userId, budget.mealBudgets);
 
     const user = appDb.prepare('SELECT * FROM users WHERE id = ?').get(userId);
-    const tokens = issueAuthTokens(user);
+    await firestoreSync.upsertDoc('users', user);
+    const tokens = await issueAuthTokens(user);
     return res.status(201).json({ ...tokens, user: sanitizeUser(user) });
   } catch (err) {
     return res.status(500).json({ error: err.message });
@@ -216,7 +230,7 @@ router.post('/login', async (req, res) => {
       return res.status(401).json({ error: 'Invalid credentials' });
     }
 
-    const tokens = issueAuthTokens(user);
+    const tokens = await issueAuthTokens(user);
     return res.json({ ...tokens, user: sanitizeUser(user) });
   } catch (err) {
     return res.status(500).json({ error: err.message });
@@ -326,7 +340,7 @@ router.post('/otp/send', async (req, res) => {
   });
 });
 
-router.post('/otp/verify', (req, res) => {
+router.post('/otp/verify', async (req, res) => {
   const identifier = String(req.body?.identifier || req.body?.email || req.body?.phone || '').trim().toLowerCase();
   const code = String(req.body?.code || req.body?.otp || '').trim();
   const name = String(req.body?.name || 'Healthify User').trim();
@@ -377,15 +391,16 @@ router.post('/otp/verify', (req, res) => {
         budget.fibreBudgetG
       );
     const userId = Number(result.lastInsertRowid);
-    upsertMealBudgets(userId, budget.mealBudgets);
+    await upsertMealBudgets(userId, budget.mealBudgets);
     user = appDb.prepare('SELECT * FROM users WHERE id = ?').get(userId);
+    await firestoreSync.upsertDoc('users', user);
   }
 
-  const tokens = issueAuthTokens(user);
+  const tokens = await issueAuthTokens(user);
   return res.json({ ...tokens, user: sanitizeUser(user) });
 });
 
-router.post('/refresh', (req, res) => {
+router.post('/refresh', async (req, res) => {
   const refreshToken = req.body?.refresh_token;
   if (!refreshToken) {
     return res.status(400).json({ error: 'refresh_token is required' });
@@ -402,17 +417,26 @@ router.post('/refresh', (req, res) => {
     if (!user) return res.status(401).json({ error: 'User not found' });
 
     appDb.prepare('UPDATE refresh_tokens SET revoked = 1 WHERE id = ?').run(row.id);
-    const tokens = issueAuthTokens(user);
+    if (firestoreSync.isEnabled()) {
+      const revokedRow = appDb.prepare('SELECT * FROM refresh_tokens WHERE id = ?').get(row.id);
+      await firestoreSync.upsertDoc('refresh_tokens', revokedRow);
+    }
+    const tokens = await issueAuthTokens(user);
     return res.json({ ...tokens, user: sanitizeUser(user) });
   } catch (err) {
     return res.status(401).json({ error: 'Invalid refresh token' });
   }
 });
 
-router.post('/logout', (req, res) => {
+router.post('/logout', async (req, res) => {
   const refreshToken = req.body?.refresh_token;
   if (refreshToken) {
-    appDb.prepare('UPDATE refresh_tokens SET revoked = 1 WHERE token_hash = ?').run(hashToken(refreshToken));
+    const tokenHash = hashToken(refreshToken);
+    appDb.prepare('UPDATE refresh_tokens SET revoked = 1 WHERE token_hash = ?').run(tokenHash);
+    if (firestoreSync.isEnabled()) {
+      const rows = appDb.prepare('SELECT * FROM refresh_tokens WHERE token_hash = ?').all(tokenHash);
+      await Promise.all(rows.map((r) => firestoreSync.upsertDoc('refresh_tokens', r)));
+    }
   }
   return res.json({ ok: true });
 });
@@ -423,7 +447,7 @@ router.get('/me', requireAuth, (req, res) => {
   return res.json({ user: sanitizeUser(user) });
 });
 
-router.put('/profile', requireAuth, (req, res) => {
+router.put('/profile', requireAuth, async (req, res) => {
   const current = appDb.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
   if (!current) return res.status(404).json({ error: 'User not found' });
 
@@ -484,9 +508,117 @@ router.put('/profile', requireAuth, (req, res) => {
       req.user.id
     );
 
-  upsertMealBudgets(req.user.id, budget.mealBudgets);
+  await upsertMealBudgets(req.user.id, budget.mealBudgets);
   const updated = appDb.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
+  await firestoreSync.upsertDoc('users', updated);
   return res.json({ user: sanitizeUser(updated) });
+});
+
+function requireAdminSecret(req, res, next) {
+  const configuredSecret = String(process.env.ADMIN_SECRET || config.adminSecret || '').trim();
+  if (!configuredSecret) {
+    return res.status(503).json({ error: 'ADMIN_SECRET is not configured on the server' });
+  }
+  const authHeader = String(req.headers.authorization || '');
+  const bearerAdmin = authHeader.toLowerCase().startsWith('admin ') ? authHeader.slice(6).trim() : '';
+  const provided = String(req.headers['x-admin-secret'] || bearerAdmin || req.query.secret || '').trim();
+  if (!provided) {
+    return res.status(401).json({ error: 'Missing admin secret' });
+  }
+  const expectedBuf = Buffer.from(configuredSecret, 'utf8');
+  const providedBuf = Buffer.from(provided, 'utf8');
+  if (expectedBuf.length !== providedBuf.length || !crypto.timingSafeEqual(expectedBuf, providedBuf)) {
+    return res.status(403).json({ error: 'Invalid admin secret' });
+  }
+  return next();
+}
+
+function getUserStats(userId) {
+  const count = (sql) => appDb.prepare(sql).get(userId)?.cnt || 0;
+  return {
+    food_logs_count: count('SELECT COUNT(*) AS cnt FROM food_logs WHERE user_id = ?'),
+    workout_logs_count: count('SELECT COUNT(*) AS cnt FROM workout_logs WHERE user_id = ?'),
+    progress_photos_count: count('SELECT COUNT(*) AS cnt FROM progress_photos WHERE user_id = ?'),
+    water_days_count: count('SELECT COUNT(*) AS cnt FROM water_logs WHERE user_id = ?'),
+    weight_logs_count: count('SELECT COUNT(*) AS cnt FROM weight_logs WHERE user_id = ?'),
+    sleep_days_count: count('SELECT COUNT(*) AS cnt FROM sleep_logs WHERE user_id = ?'),
+    steps_days_count: count('SELECT COUNT(*) AS cnt FROM steps_logs WHERE user_id = ?'),
+    custom_foods_count: count('SELECT COUNT(*) AS cnt FROM custom_foods WHERE user_id = ?'),
+    saved_meals_count: count('SELECT COUNT(*) AS cnt FROM my_meals WHERE user_id = ?'),
+  };
+}
+
+router.get('/admin/users', requireAdminSecret, (_req, res) => {
+  const rows = appDb.prepare('SELECT * FROM users ORDER BY id ASC').all();
+  const fsStatus = firestoreSync.getStatus();
+  const users = rows.map((row) => ({
+    ...sanitizeUser(row),
+    updated_at: row.updated_at,
+    stats: getUserStats(row.id),
+  }));
+  return res.json({
+    count: users.length,
+    storage: {
+      mode: fsStatus.enabled ? 'firestore+sqlite' : 'sqlite',
+      firestore: fsStatus,
+    },
+    users,
+  });
+});
+
+router.get('/admin/users/:id', requireAdminSecret, (req, res) => {
+  const userId = Number(req.params.id);
+  const row = appDb.prepare('SELECT * FROM users WHERE id = ?').get(userId);
+  if (!row) return res.status(404).json({ error: 'User not found' });
+
+  const includeImages = req.query.include_images === 'true';
+  const foodLogs = appDb
+    .prepare('SELECT * FROM food_logs WHERE user_id = ? ORDER BY diary_date DESC, id DESC LIMIT 30')
+    .all(userId);
+  const workoutLogs = appDb
+    .prepare('SELECT * FROM workout_logs WHERE user_id = ? ORDER BY diary_date DESC, id DESC LIMIT 30')
+    .all(userId);
+  const weightLogs = appDb
+    .prepare('SELECT * FROM weight_logs WHERE user_id = ? ORDER BY diary_date DESC LIMIT 30')
+    .all(userId);
+  const waterLogs = appDb
+    .prepare('SELECT * FROM water_logs WHERE user_id = ? ORDER BY diary_date DESC LIMIT 14')
+    .all(userId);
+  const photos = appDb
+    .prepare('SELECT id, user_id, diary_date, image_base64, weight_kg, note, created_at FROM progress_photos WHERE user_id = ? ORDER BY diary_date DESC, id DESC LIMIT 20')
+    .all(userId)
+    .map((p) => ({
+      id: p.id,
+      diary_date: p.diary_date,
+      weight_kg: p.weight_kg,
+      note: p.note,
+      created_at: p.created_at,
+      image_size_bytes: Buffer.byteLength(p.image_base64 || '', 'utf8'),
+      ...(includeImages ? { image_base64: p.image_base64 } : {}),
+    }));
+
+  return res.json({
+    user: {
+      ...sanitizeUser(row),
+      updated_at: row.updated_at,
+      stats: getUserStats(row.id),
+    },
+    recent: {
+      food_logs: foodLogs,
+      workout_logs: workoutLogs,
+      weight_logs: weightLogs,
+      water_logs: waterLogs,
+      progress_photos: photos,
+    },
+  });
+});
+
+router.post('/admin/sync-firestore', requireAdminSecret, async (_req, res) => {
+  if (!firestoreSync.isEnabled()) {
+    return res.status(400).json({ error: 'Firestore service account credentials not configured' });
+  }
+  const result = await firestoreSync.backfillAllToFirestore();
+  return res.json({ ok: true, ...result, status: firestoreSync.getStatus() });
 });
 
 module.exports = router;

@@ -371,3 +371,167 @@ test('workouts, saved meals, water, weight, sleep, steps, and fasting trackers',
   assert.ok(Array.isArray(streaksRes.data.badges));
   assert.ok(streaksRes.data.badges.length >= 4);
 });
+
+test('admin users inspection endpoint respects ADMIN_SECRET and hides sensitive fields', async () => {
+  const prevSecret = process.env.ADMIN_SECRET;
+  delete process.env.ADMIN_SECRET;
+
+  const noCfg = await req('GET', '/api/v1/auth/admin/users');
+  assert.equal(noCfg.status, 503);
+
+  process.env.ADMIN_SECRET = 'super_secret_admin_test_key';
+  const missingHeader = await req('GET', '/api/v1/auth/admin/users');
+  assert.equal(missingHeader.status, 401);
+
+  const wrongRes = await fetch(`${baseUrl}/api/v1/auth/admin/users`, {
+    headers: { 'x-admin-secret': 'wrong_key' },
+  });
+  assert.equal(wrongRes.status, 403);
+
+  const okRes = await fetch(`${baseUrl}/api/v1/auth/admin/users`, {
+    headers: { 'x-admin-secret': 'super_secret_admin_test_key' },
+  });
+  assert.equal(okRes.status, 200);
+  const listData = await okRes.json();
+  assert.ok(listData.count >= 2);
+  const aarav = listData.users.find((u) => u.email === 'aarav@example.com');
+  assert.ok(aarav);
+  assert.equal(aarav.password_hash, undefined);
+  assert.ok(aarav.stats.workout_logs_count >= 5);
+
+  const detailRes = await fetch(`${baseUrl}/api/v1/auth/admin/users/${aarav.id}`, {
+    headers: { 'x-admin-secret': 'super_secret_admin_test_key' },
+  });
+  assert.equal(detailRes.status, 200);
+  const detailData = await detailRes.json();
+  assert.equal(detailData.user.id, aarav.id);
+  assert.ok(Array.isArray(detailData.recent.workout_logs));
+
+  if (prevSecret === undefined) delete process.env.ADMIN_SECRET;
+  else process.env.ADMIN_SECRET = prevSecret;
+});
+
+test('firestoreSync persists mutations and hydrates fresh SQLite database', async () => {
+  const crypto = require('node:crypto');
+  const { DatabaseSync } = require('node:sqlite');
+  const { createFirestoreSync } = require('../src/firestoreSync');
+
+  const { privateKey } = crypto.generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+  });
+
+  const store = new Map(); // collection -> Map<docId, docObj>
+  const mockFetch = async (url, opts = {}) => {
+    const u = new URL(url);
+    if (u.hostname === 'oauth2.googleapis.com') {
+      return new Response(JSON.stringify({ access_token: 'mock_token_123', expires_in: 3600 }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    const parts = u.pathname.split('/documents/')[1]?.split('/').map(decodeURIComponent) || [];
+    const col = parts[0];
+    const docId = parts[1];
+    const method = (opts.method || 'GET').toUpperCase();
+
+    if (method === 'PATCH' && col && docId) {
+      const body = JSON.parse(opts.body);
+      if (!store.has(col)) store.set(col, new Map());
+      const doc = { name: `${col}/${docId}`, fields: body.fields };
+      store.get(col).set(docId, doc);
+      return new Response(JSON.stringify(doc), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (method === 'GET' && col && !docId) {
+      const docs = store.has(col) ? Array.from(store.get(col).values()) : [];
+      return new Response(JSON.stringify({ documents: docs }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (method === 'DELETE' && col && docId) {
+      store.get(col)?.delete(docId);
+      return new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    return new Response('{}', { status: 404 });
+  };
+
+  const creds = {
+    project_id: 'demo-proj',
+    client_email: 'sa@demo-proj.iam.gserviceaccount.com',
+    private_key: privateKey,
+  };
+
+  const makeMemDb = () => {
+    const db = new DatabaseSync(':memory:');
+    db.exec(`
+      CREATE TABLE users (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        email TEXT UNIQUE,
+        daily_calorie_budget INTEGER NOT NULL DEFAULT 2000
+      );
+      CREATE TABLE water_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL,
+        diary_date TEXT NOT NULL,
+        amount_ml INTEGER NOT NULL DEFAULT 0,
+        goal_ml INTEGER NOT NULL DEFAULT 2500,
+        UNIQUE(user_id, diary_date)
+      );
+    `);
+    return db;
+  };
+
+  const sourceDb = makeMemDb();
+  const fsWriter = createFirestoreSync({
+    appDb: sourceDb,
+    credentials: creds,
+    fetchImpl: mockFetch,
+    collectionPrefix: 'test_',
+  });
+  assert.equal(fsWriter.isEnabled(), true);
+
+  sourceDb.prepare('INSERT INTO users (id, name, email, daily_calorie_budget) VALUES (5, ?, ?, ?)').run(
+    'Persisted User',
+    'persisted@example.com',
+    2150
+  );
+  sourceDb.prepare('INSERT INTO water_logs (id, user_id, diary_date, amount_ml, goal_ml) VALUES (1, 5, ?, 1250, 2500)').run(
+    '2026-12-03'
+  );
+
+  assert.equal(await fsWriter.upsertDoc('users', sourceDb.prepare('SELECT * FROM users WHERE id = 5').get()), true);
+  assert.equal(
+    await fsWriter.upsertDoc('water_logs', sourceDb.prepare('SELECT * FROM water_logs WHERE user_id = 5').get()),
+    true
+  );
+
+  // Oversized doc safety guard (>950KB)
+  assert.equal(
+    await fsWriter.upsertDoc('users', { id: 99, name: 'x'.repeat(980_000) }),
+    false
+  );
+
+  // Hydrate into a brand new empty SQLite DB (simulating Render restart)
+  const freshDb = makeMemDb();
+  const fsReader = createFirestoreSync({
+    appDb: freshDb,
+    credentials: creds,
+    fetchImpl: mockFetch,
+    collectionPrefix: 'test_',
+  });
+  const res = await fsReader.hydrateFromFirestore();
+  assert.equal(res.hydrated, true);
+  assert.equal(res.counts.users, 1);
+
+  const restored = freshDb.prepare('SELECT * FROM users WHERE email = ?').get('persisted@example.com');
+  assert.equal(restored.id, 5);
+  assert.equal(restored.daily_calorie_budget, 2150);
+
+  // Verify autoincrement continues past max restored ID (5 -> >=6)
+  const nextInsert = freshDb.prepare('INSERT INTO users (name, email) VALUES (?, ?)').run('Next User', 'next@example.com');
+  assert.ok(Number(nextInsert.lastInsertRowid) > 5);
+
+  // Verify deleteDoc removes from Firestore store
+  assert.equal(await fsWriter.deleteDoc('water_logs', '5_2026-12-03'), true);
+  assert.equal(store.get('test_water_logs').size, 0);
+});

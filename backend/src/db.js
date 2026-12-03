@@ -314,4 +314,7 @@ ensureColumns(
   microCols.map(([c]) => [c, 'REAL DEFAULT NULL'])
 );
 
-module.exports = { foodsDb, appDb };
+const { createFirestoreSync } = require('./firestoreSync');
+const firestoreSync = createFirestoreSync({ appDb });
+
+module.exports = { foodsDb, appDb, firestoreSync };

@@ -1,5 +1,5 @@
 const express = require('express');
-const { foodsDb, appDb } = require('../db');
+const { foodsDb, appDb, firestoreSync } = require('../db');
 const { requireAuth } = require('../middleware/auth');
 const { calculateFoodNutrition, resolveMealType, round2 } = require('../services/nutrition');
 
@@ -92,7 +92,7 @@ router.get('/', requireAuth, (req, res) => {
   return res.json({ meals });
 });
 
-router.post('/', requireAuth, (req, res) => {
+router.post('/', requireAuth, async (req, res) => {
   const { name, meal_type = 'L', items = [] } = req.body || {};
   if (!name || !Array.isArray(items) || items.length === 0) {
     return res.status(400).json({ error: 'name and non-empty items array are required' });
@@ -138,10 +138,11 @@ router.post('/', requireAuth, (req, res) => {
     );
 
   const created = appDb.prepare('SELECT * FROM my_meals WHERE id = ?').get(Number(info.lastInsertRowid));
+  await firestoreSync.upsertDoc('my_meals', created);
   return res.status(201).json({ meal: { ...created, items: resolvedItems } });
 });
 
-router.post('/:id/log', requireAuth, (req, res) => {
+router.post('/:id/log', requireAuth, async (req, res) => {
   const meal = appDb
     .prepare('SELECT * FROM my_meals WHERE id = ? AND user_id = ?')
     .get(Number(req.params.id), req.user.id);
@@ -159,8 +160,9 @@ router.post('/:id/log', requireAuth, (req, res) => {
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   );
 
+  const insertedRows = [];
   for (const it of items) {
-    insert.run(
+    const info = insert.run(
       req.user.id,
       diaryDate,
       mt.mealType,
@@ -178,16 +180,20 @@ router.post('/:id/log', requireAuth, (req, res) => {
       it.carbs,
       it.fibre
     );
+    const row = appDb.prepare('SELECT * FROM food_logs WHERE id = ?').get(Number(info.lastInsertRowid));
+    if (row) insertedRows.push(row);
   }
+  await Promise.all(insertedRows.map((r) => firestoreSync.upsertDoc('food_logs', r)));
 
   return res.status(201).json({ ok: true, logged_count: items.length, meal_type: mt.mealType });
 });
 
-router.delete('/:id', requireAuth, (req, res) => {
+router.delete('/:id', requireAuth, async (req, res) => {
   const info = appDb
     .prepare('DELETE FROM my_meals WHERE id = ? AND user_id = ?')
     .run(Number(req.params.id), req.user.id);
   if (info.changes === 0) return res.status(404).json({ error: 'Saved meal not found' });
+  await firestoreSync.deleteDoc('my_meals', req.params.id);
   return res.json({ ok: true });
 });
 

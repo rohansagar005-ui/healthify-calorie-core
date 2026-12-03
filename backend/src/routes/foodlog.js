@@ -1,5 +1,5 @@
 const express = require('express');
-const { foodsDb, appDb } = require('../db');
+const { foodsDb, appDb, firestoreSync } = require('../db');
 const { requireAuth } = require('../middleware/auth');
 const {
   MEAL_TYPES,
@@ -232,7 +232,7 @@ router.get('/history', requireAuth, (req, res) => {
   return res.json({ days, history: rows });
 });
 
-router.post('/', requireAuth, (req, res) => {
+router.post('/', requireAuth, async (req, res) => {
   const {
     diary_date = todayIsoDate(),
     meal_type = 'B',
@@ -301,10 +301,11 @@ router.post('/', requireAuth, (req, res) => {
     );
 
   const entry = appDb.prepare('SELECT * FROM food_logs WHERE id = ?').get(Number(info.lastInsertRowid));
+  await firestoreSync.upsertDoc('food_logs', entry);
   return res.status(201).json({ entry });
 });
 
-router.patch('/:id', requireAuth, (req, res) => {
+router.patch('/:id', requireAuth, async (req, res) => {
   const existing = appDb
     .prepare('SELECT * FROM food_logs WHERE id = ? AND user_id = ?')
     .get(Number(req.params.id), req.user.id);
@@ -365,14 +366,16 @@ router.patch('/:id', requireAuth, (req, res) => {
     );
 
   const updated = appDb.prepare('SELECT * FROM food_logs WHERE id = ?').get(existing.id);
+  await firestoreSync.upsertDoc('food_logs', updated);
   return res.json({ entry: updated });
 });
 
-router.delete('/:id', requireAuth, (req, res) => {
+router.delete('/:id', requireAuth, async (req, res) => {
   const info = appDb
     .prepare('DELETE FROM food_logs WHERE id = ? AND user_id = ?')
     .run(Number(req.params.id), req.user.id);
   if (info.changes === 0) return res.status(404).json({ error: 'Food log entry not found' });
+  await firestoreSync.deleteDoc('food_logs', req.params.id);
   return res.json({ ok: true });
 });
 

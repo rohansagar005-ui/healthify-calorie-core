@@ -1,7 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const express = require('express');
-const { foodsDb, appDb } = require('../db');
+const { foodsDb, appDb, firestoreSync } = require('../db');
 const { requireAuth } = require('../middleware/auth');
 const { calculateWorkoutCaloriesBurned, round2 } = require('../services/nutrition');
 
@@ -158,7 +158,7 @@ router.get('/splits', requireAuth, (req, res) => {
   return res.json({ splits });
 });
 
-router.post('/splits/:splitKey/log', requireAuth, (req, res) => {
+router.post('/splits/:splitKey/log', requireAuth, async (req, res) => {
   const key = String(req.params.splitKey || '').toLowerCase();
   const split = WORKOUT_SPLITS.find((s) => s.key === key);
   if (!split) return res.status(404).json({ error: 'Workout split not found' });
@@ -200,6 +200,7 @@ router.post('/splits/:splitKey/log', requireAuth, (req, res) => {
     );
     created.push(appDb.prepare('SELECT * FROM workout_logs WHERE id = ?').get(Number(info.lastInsertRowid)));
   }
+  await Promise.all(created.map((row) => firestoreSync.upsertDoc('workout_logs', row)));
 
   return res.status(201).json({ ok: true, split: split.key, logged_count: created.length, logs: created });
 });
@@ -278,7 +279,7 @@ router.get('/logs', requireAuth, (req, res) => {
   return res.json({ date, total_calories_burned: round2(totalBurned), logs });
 });
 
-router.post('/logs', requireAuth, (req, res) => {
+router.post('/logs', requireAuth, async (req, res) => {
   const {
     diary_date = todayIsoDate(),
     workout_id,
@@ -324,14 +325,16 @@ router.post('/logs', requireAuth, (req, res) => {
     );
 
   const entry = appDb.prepare('SELECT * FROM workout_logs WHERE id = ?').get(Number(info.lastInsertRowid));
+  await firestoreSync.upsertDoc('workout_logs', entry);
   return res.status(201).json({ entry });
 });
 
-router.delete('/logs/:id', requireAuth, (req, res) => {
+router.delete('/logs/:id', requireAuth, async (req, res) => {
   const info = appDb
     .prepare('DELETE FROM workout_logs WHERE id = ? AND user_id = ?')
     .run(Number(req.params.id), req.user.id);
   if (info.changes === 0) return res.status(404).json({ error: 'Workout log not found' });
+  await firestoreSync.deleteDoc('workout_logs', req.params.id);
   return res.json({ ok: true });
 });
 

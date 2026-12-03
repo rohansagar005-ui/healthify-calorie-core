@@ -1,5 +1,5 @@
 const express = require('express');
-const { appDb } = require('../db');
+const { appDb, firestoreSync } = require('../db');
 const { requireAuth } = require('../middleware/auth');
 const { calculateBmi, calculateStepsMetrics } = require('../services/nutrition');
 
@@ -74,7 +74,7 @@ router.get('/daily', requireAuth, (req, res) => {
   });
 });
 
-router.post('/water', requireAuth, (req, res) => {
+router.post('/water', requireAuth, async (req, res) => {
   const date = String(req.body?.diary_date || todayIsoDate()).slice(0, 10);
   const user = appDb.prepare('SELECT water_goal_ml FROM users WHERE id = ?').get(req.user.id);
   const existing = appDb
@@ -106,10 +106,11 @@ router.post('/water', requireAuth, (req, res) => {
   const row = appDb
     .prepare('SELECT * FROM water_logs WHERE user_id = ? AND diary_date = ?')
     .get(req.user.id, date);
+  await firestoreSync.upsertDoc('water_logs', row);
   return res.json({ water: row });
 });
 
-router.post('/weight', requireAuth, (req, res) => {
+router.post('/weight', requireAuth, async (req, res) => {
   const date = String(req.body?.diary_date || todayIsoDate()).slice(0, 10);
   const weightKg = Number(req.body?.weight_kg);
   if (!weightKg || weightKg <= 0) return res.status(400).json({ error: 'Valid weight_kg is required' });
@@ -134,13 +135,22 @@ router.post('/weight', requireAuth, (req, res) => {
     .prepare(`UPDATE users SET weight_kg = ?, target_weight_kg = ?, updated_at = datetime('now') WHERE id = ?`)
     .run(weightKg, targetKg, req.user.id);
 
+  const savedWeight = appDb
+    .prepare('SELECT * FROM weight_logs WHERE user_id = ? AND diary_date = ?')
+    .get(req.user.id, date);
+  const updatedUser = appDb.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
+  await Promise.all([
+    firestoreSync.upsertDoc('weight_logs', savedWeight),
+    firestoreSync.upsertDoc('users', updatedUser),
+  ]);
+
   const history = appDb
     .prepare('SELECT * FROM weight_logs WHERE user_id = ? ORDER BY diary_date DESC LIMIT 14')
     .all(req.user.id);
   return res.json({ current_kg: weightKg, target_kg: targetKg, bmi, history });
 });
 
-router.post('/sleep', requireAuth, (req, res) => {
+router.post('/sleep', requireAuth, async (req, res) => {
   const date = String(req.body?.diary_date || todayIsoDate()).slice(0, 10);
   const durationHours = Number(req.body?.duration_hours);
   if (Number.isNaN(durationHours) || durationHours < 0 || durationHours > 24) {
@@ -166,10 +176,11 @@ router.post('/sleep', requireAuth, (req, res) => {
   const row = appDb
     .prepare('SELECT * FROM sleep_logs WHERE user_id = ? AND diary_date = ?')
     .get(req.user.id, date);
+  await firestoreSync.upsertDoc('sleep_logs', row);
   return res.json({ sleep: row });
 });
 
-router.post('/steps', requireAuth, (req, res) => {
+router.post('/steps', requireAuth, async (req, res) => {
   const date = String(req.body?.diary_date || todayIsoDate()).slice(0, 10);
   const user = appDb.prepare('SELECT weight_kg, height_cm, steps_goal FROM users WHERE id = ?').get(req.user.id);
   const existing = appDb
@@ -204,15 +215,20 @@ router.post('/steps', requireAuth, (req, res) => {
   const row = appDb
     .prepare('SELECT * FROM steps_logs WHERE user_id = ? AND diary_date = ?')
     .get(req.user.id, date);
+  await firestoreSync.upsertDoc('steps_logs', row);
   return res.json({ steps: row });
 });
 
-router.post('/fasting/start', requireAuth, (req, res) => {
+router.post('/fasting/start', requireAuth, async (req, res) => {
   const fastingHours = Number(req.body?.fasting_hours || 16);
   const eatingHours = 24 - fastingHours;
   const planName = String(req.body?.plan_name || `${fastingHours}:${eatingHours}`);
   const startedAt = req.body?.started_at ? new Date(req.body.started_at) : new Date();
   const targetEndAt = new Date(startedAt.getTime() + fastingHours * 3600 * 1000);
+
+  const oldActive = appDb
+    .prepare('SELECT id FROM fasting_sessions WHERE user_id = ? AND is_active = 1')
+    .all(req.user.id);
 
   appDb.prepare('UPDATE fasting_sessions SET is_active = 0, ended_at = ? WHERE user_id = ? AND is_active = 1').run(
     new Date().toISOString(),
@@ -235,10 +251,18 @@ router.post('/fasting/start', requireAuth, (req, res) => {
     );
 
   const session = appDb.prepare('SELECT * FROM fasting_sessions WHERE id = ?').get(Number(info.lastInsertRowid));
+  if (firestoreSync.isEnabled()) {
+    const syncList = [session];
+    for (const prev of oldActive) {
+      const r = appDb.prepare('SELECT * FROM fasting_sessions WHERE id = ?').get(prev.id);
+      if (r) syncList.push(r);
+    }
+    await Promise.all(syncList.map((s) => firestoreSync.upsertDoc('fasting_sessions', s)));
+  }
   return res.status(201).json({ session });
 });
 
-router.post('/fasting/end', requireAuth, (req, res) => {
+router.post('/fasting/end', requireAuth, async (req, res) => {
   const active = appDb
     .prepare('SELECT * FROM fasting_sessions WHERE user_id = ? AND is_active = 1 ORDER BY id DESC LIMIT 1')
     .get(req.user.id);
@@ -252,6 +276,7 @@ router.post('/fasting/end', requireAuth, (req, res) => {
     .run(now.toISOString(), goalMet, active.id);
 
   const ended = appDb.prepare('SELECT * FROM fasting_sessions WHERE id = ?').get(active.id);
+  await firestoreSync.upsertDoc('fasting_sessions', ended);
   return res.json({ session: ended });
 });
 
@@ -269,7 +294,7 @@ router.get('/progress-photos', requireAuth, (req, res) => {
   return res.json({ photos });
 });
 
-router.post('/progress-photos', requireAuth, (req, res) => {
+router.post('/progress-photos', requireAuth, async (req, res) => {
   const { image_base64, diary_date = todayIsoDate(), weight_kg = null, note = '' } = req.body || {};
   if (!image_base64 || String(image_base64).trim().length < 16) {
     return res.status(400).json({ error: 'Valid image_base64 photo is required' });
@@ -283,14 +308,16 @@ router.post('/progress-photos', requireAuth, (req, res) => {
     .run(req.user.id, date, String(image_base64), weight_kg != null ? Number(weight_kg) : null, String(note || '').trim());
 
   const photo = appDb.prepare('SELECT * FROM progress_photos WHERE id = ?').get(Number(info.lastInsertRowid));
+  await firestoreSync.upsertDoc('progress_photos', photo);
   return res.status(201).json({ photo });
 });
 
-router.delete('/progress-photos/:id', requireAuth, (req, res) => {
+router.delete('/progress-photos/:id', requireAuth, async (req, res) => {
   const info = appDb
     .prepare('DELETE FROM progress_photos WHERE id = ? AND user_id = ?')
     .run(Number(req.params.id), req.user.id);
   if (info.changes === 0) return res.status(404).json({ error: 'Progress photo not found' });
+  await firestoreSync.deleteDoc('progress_photos', req.params.id);
   return res.json({ ok: true });
 });
 
