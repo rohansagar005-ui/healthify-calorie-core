@@ -68,6 +68,7 @@ flutter:
     - assets/data/healthify_foods.db
     - assets/data/yoga_guidelines.json
     - assets/images/nutripulse_logo.png
+    - shorebird.yaml
 
   # To add assets to your application, add an assets section, like this:
   # assets:
