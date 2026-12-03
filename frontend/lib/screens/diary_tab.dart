@@ -382,9 +382,11 @@ class DiaryTab extends StatelessWidget {
                           children: [
                             const Icon(Icons.local_fire_department_rounded, color: Colors.deepOrange),
                             const SizedBox(width: 6),
-                            Text(
-                              '${streaks!.currentStreakDays} Day Streak · ${streaks!.totalLoggedDays} Days Logged',
-                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+                            Expanded(
+                              child: Text(
+                                '${streaks!.currentStreakDays} Day Streak · ${streaks!.totalLoggedDays} Days Logged',
+                                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+                              ),
                             ),
                           ],
                         ),
