@@ -326,14 +326,42 @@ class ApiClient {
     return prefs.getString('user_gemini_api_key');
   }
 
-  Future<void> setGeminiKey(String? key) async {
+  Future<String?> getGeminiModel() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString('user_gemini_model');
+  }
+
+  Future<void> setGeminiKey(String? key, {String? activeModel}) async {
     final prefs = await SharedPreferences.getInstance();
     final trimmed = key?.trim() ?? '';
     if (trimmed.isEmpty) {
       await prefs.remove('user_gemini_api_key');
+      await prefs.remove('user_gemini_model');
     } else {
       await prefs.setString('user_gemini_api_key', trimmed);
+      if (activeModel != null && activeModel.trim().isNotEmpty) {
+        await prefs.setString('user_gemini_model', activeModel.trim());
+      }
     }
+  }
+
+  Future<String?> testAndSaveGeminiKey(String key) async {
+    final trimmed = key.trim();
+    if (trimmed.isEmpty) {
+      await setGeminiKey('');
+      return null;
+    }
+    final res = await _request(
+      'POST',
+      '/api/v1/foods/test-gemini-key',
+      body: {
+        'gemini_api_key': trimmed,
+        'gemini_model': 'gemini-4-hydrogen',
+      },
+    );
+    final activeModel = (res['active_model'] as String?) ?? 'gemini-4-hydrogen';
+    await setGeminiKey(trimmed, activeModel: activeModel);
+    return activeModel;
   }
 
   Future<SnapAnalysisResult> snapAnalyzeFood({
@@ -346,6 +374,7 @@ class ApiClient {
     String mealType = 'L',
   }) async {
     final savedKey = geminiApiKey ?? await getGeminiKey();
+    final savedModel = await getGeminiModel();
     final data = await _request(
       'POST',
       '/api/v1/foods/snap-analyze',
@@ -356,7 +385,7 @@ class ApiClient {
         'hint': ?hint,
         if (detectedLabels != null && detectedLabels.isNotEmpty) 'detected_labels': detectedLabels,
         if (savedKey != null && savedKey.isNotEmpty) 'gemini_api_key': savedKey,
-        'gemini_model': 'gemini-4-hydrogen',
+        'gemini_model': (savedModel != null && savedModel.isNotEmpty) ? savedModel : 'gemini-4-hydrogen',
         'meal_type': mealType,
       },
     );

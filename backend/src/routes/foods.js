@@ -576,9 +576,9 @@ function extractJsonObject(rawText) {
 async function discoverGeminiVisionModels(apiKey) {
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
+    const timer = setTimeout(() => controller.abort(), 6000);
     const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`,
+      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}&pageSize=100`,
       { signal: controller.signal }
     );
     clearTimeout(timer);
@@ -590,20 +590,32 @@ async function discoverGeminiVisionModels(apiKey) {
         const name = String(m?.name || '').toLowerCase();
         const methods = Array.isArray(m?.supportedGenerationMethods) ? m.supportedGenerationMethods : [];
         if (!methods.includes('generateContent')) return false;
-        if (/embedding|imagen|veo|tts|aqa|2\.0-flash|1\.5/.test(name)) return false;
+        if (
+          /embedding|imagen|veo|tts|aqa|robotics|computer-use|deep-research|native-audio|dialog|live|2\.5-pro|2\.0|1\.5|1\.0|gemma/.test(
+            name
+          )
+        ) {
+          return false;
+        }
         return name.includes('gemini');
       })
       .map((m) => String(m.name).replace(/^models\//, ''));
     usable.sort((a, b) => {
       const score = (n) =>
-        (n.includes('4-hydrogen') ? 100 : 0) +
-        (n.includes('gemini-4') ? 80 : 0) +
-        (n.includes('gemini-3') ? 60 : 0) +
-        (n.includes('2.5-flash') ? 40 : 0) +
-        (n.includes('flash') ? 15 : 0);
+        (n.includes('4-hydrogen') ? 200 : 0) +
+        (n.includes('gemini-4') ? 150 : 0) +
+        (n.includes('3.8-flash') ? 120 : 0) +
+        (n.includes('3.5-flash') ? 110 : 0) +
+        (n.includes('gemini-3') ? 95 : 0) +
+        (n.includes('flash-latest') ? 80 : 0) +
+        (n.includes('2.5-flash-lite') ? 55 : 0) +
+        (n.includes('2.5-flash') ? 45 : 0) +
+        (n.includes('flash') ? 25 : 0) -
+        (n.includes('lite') ? 5 : 0) -
+        (n.includes('preview') ? 3 : 0);
       return score(b) - score(a);
     });
-    return usable.slice(0, 4);
+    return usable.slice(0, 10);
   } catch (_) {
     return [];
   }
@@ -619,78 +631,77 @@ If it is an Indian meal (e.g. Masala Dosa, Paneer Tikka, Dal Tadka, Roti, Poha, 
 Reply strictly in valid JSON with this shape:
 {"detected_label":"short dish or product name","search_terms":["primary food","secondary food","alt search term"],"estimated_grams":150,"confidence":0.88,"notes":"short serving note"}`;
 
-  const initialCandidates = [
+  const discovered = await discoverGeminiVisionModels(apiKey);
+  const candidateModels = [
     String(preferredModel || '').trim(),
     String(process.env.GEMINI_MODEL || '').trim(),
     'gemini-4-hydrogen',
+    'gemini-4-hydrogen-preview',
+    ...discovered,
+    'gemini-3.8-flash',
+    'gemini-3.5-flash',
+    'gemini-3-flash-preview',
+    'gemini-flash-latest',
     'gemini-2.5-flash',
-    'gemini-2.5-pro',
   ].filter(Boolean);
+
   const tried = new Set();
   const errors = [];
 
-  const tryModels = async (modelList) => {
-    for (const model of modelList) {
-      if (!model || tried.has(model)) continue;
-      tried.add(model);
-      try {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 14000);
-        const res = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            signal: controller.signal,
-            body: JSON.stringify({
-              contents: [
-                {
-                  parts: [
-                    { text: prompt },
-                    {
-                      inlineData: {
-                        mimeType: mimeType || 'image/jpeg',
-                        data: cleanBase64,
-                      },
+  for (const model of candidateModels) {
+    if (!model || tried.has(model) || /2\.5-pro|2\.0-flash|1\.5/.test(model)) continue;
+    tried.add(model);
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 11000);
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            contents: [
+              {
+                parts: [
+                  { text: prompt },
+                  {
+                    inlineData: {
+                      mimeType: mimeType || 'image/jpeg',
+                      data: cleanBase64,
                     },
-                  ],
-                },
-              ],
-              generationConfig: { responseMimeType: 'application/json' },
-            }),
-          }
-        );
-        clearTimeout(timer);
-        if (!res.ok) {
-          const errTxt = await res.text().catch(() => '');
-          errors.push(`${model} (${res.status}): ${errTxt.slice(0, 110)}`);
-          continue;
+                  },
+                ],
+              },
+            ],
+            generationConfig: { responseMimeType: 'application/json' },
+          }),
         }
-        const json = await res.json();
-        const text = json?.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (!text) {
-          errors.push(`${model} returned empty candidate`);
-          continue;
-        }
-        const parsed = extractJsonObject(text);
-        return { result: parsed, error: null, modelUsed: model };
-      } catch (err) {
-        errors.push(`${model}: ${err.message}`);
+      );
+      clearTimeout(timer);
+      if (!res.ok) {
+        const errTxt = await res.text().catch(() => '');
+        errors.push(`${model} (${res.status}): ${errTxt.slice(0, 90)}`);
+        continue;
       }
+      const json = await res.json();
+      const text = json?.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!text) {
+        errors.push(`${model}: empty candidate`);
+        continue;
+      }
+      const parsed = extractJsonObject(text);
+      return { result: parsed, error: null, modelUsed: model };
+    } catch (err) {
+      errors.push(`${model}: ${err.message}`);
     }
-    return null;
-  };
-
-  const firstAttempt = await tryModels(initialCandidates);
-  if (firstAttempt) return firstAttempt;
-
-  const discovered = await discoverGeminiVisionModels(apiKey);
-  if (discovered.length > 0) {
-    const secondAttempt = await tryModels(discovered);
-    if (secondAttempt) return secondAttempt;
   }
 
-  return { result: null, error: errors[errors.length - 1] || 'Gemini detection failed', modelUsed: null };
+  return {
+    result: null,
+    error: errors.slice(0, 3).join(' | ') || 'No active Gemini model available for this API key',
+    modelUsed: null,
+  };
 }
 
 /**
@@ -831,6 +842,58 @@ router.post('/snap-analyze', requireAuth, async (req, res) => {
 function ifHint(h) {
   return String(h || '').trim();
 }
+
+router.post('/test-gemini-key', requireAuth, async (req, res) => {
+  const apiKey = String(req.body?.gemini_api_key || process.env.GEMINI_API_KEY || config.geminiApiKey || '').trim();
+  if (!apiKey) return res.status(400).json({ error: 'gemini_api_key is required' });
+
+  const discovered = await discoverGeminiVisionModels(apiKey);
+  const candidates = [
+    String(req.body?.gemini_model || '').trim(),
+    'gemini-4-hydrogen',
+    'gemini-4-hydrogen-preview',
+    ...discovered,
+    'gemini-3.8-flash',
+    'gemini-3.5-flash',
+    'gemini-3-flash-preview',
+    'gemini-flash-latest',
+    'gemini-2.5-flash',
+  ].filter(Boolean);
+
+  const tried = new Set();
+  const errors = [];
+  for (const model of candidates) {
+    if (tried.has(model) || /2\.5-pro|2\.0-flash|1\.5/.test(model)) continue;
+    tried.add(model);
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8000);
+      const r = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({ contents: [{ parts: [{ text: 'Reply with OK' }] }] }),
+        }
+      );
+      clearTimeout(timer);
+      if (r.ok) {
+        return res.json({ ok: true, active_model: model, available_models: discovered });
+      }
+      const errTxt = await r.text().catch(() => '');
+      errors.push(`${model} (${r.status}): ${errTxt.slice(0, 90)}`);
+    } catch (e) {
+      errors.push(`${model}: ${e.message}`);
+    }
+  }
+
+  return res.status(400).json({
+    ok: false,
+    error: errors.slice(0, 3).join(' | ') || 'No active Gemini model available for this key',
+    available_models: discovered,
+  });
+});
 
 router.get('/custom/list', requireAuth, (req, res) => {
   const rows = appDb

@@ -224,43 +224,73 @@ class _CalculatorTabState extends State<CalculatorTab> {
 
   Future<void> _configureGeminiKey() async {
     final existing = await widget.api.getGeminiKey();
+    final existingModel = await widget.api.getGeminiModel();
     final ctrl = TextEditingController(text: existing ?? '');
     if (!mounted) return;
-    final saved = await showDialog<bool>(
+    bool verifying = false;
+    String? dialogErr;
+    final verifiedModel = await showDialog<String?>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Gemini 4 Hydrogen AI Vision Key'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Paste a free Gemini API key (from aistudio.google.com) to power Gemini 4 Hydrogen dish & packaged-food recognition (e.g. Masala Dosa, Paneer Tikka, True Elements).',
-              style: TextStyle(fontSize: 12),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: ctrl,
-              decoration: const InputDecoration(labelText: 'Gemini API Key (AIza...)'),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          title: const Text('Gemini AI Vision Key'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                existingModel != null
+                    ? 'Active model: $existingModel. Paste a Gemini API key from aistudio.google.com to use Gemini 4 Hydrogen or auto-select the latest active model.'
+                    : 'Paste a free Gemini API key (from aistudio.google.com). Automatically detects Gemini 4 Hydrogen or the newest active vision model for your key.',
+                style: const TextStyle(fontSize: 12),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: ctrl,
+                decoration: const InputDecoration(labelText: 'Gemini API Key (AIza...)'),
+              ),
+              if (dialogErr != null) ...[
+                const SizedBox(height: 8),
+                Text(dialogErr!, style: TextStyle(fontSize: 11, color: Theme.of(ctx).colorScheme.error)),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: verifying ? null : () => Navigator.pop(ctx), child: const Text('Cancel')),
+            FilledButton(
+              onPressed: verifying
+                  ? null
+                  : () async {
+                      setD(() {
+                        verifying = true;
+                        dialogErr = null;
+                      });
+                      try {
+                        final model = await widget.api.testAndSaveGeminiKey(ctrl.text);
+                        if (ctx.mounted) Navigator.pop(ctx, model ?? '');
+                      } catch (e) {
+                        setD(() {
+                          verifying = false;
+                          dialogErr = e.toString();
+                        });
+                      }
+                    },
+              child: Text(verifying ? 'Verifying...' : 'Verify & Save'),
             ),
           ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          FilledButton(
-            onPressed: () async {
-              await widget.api.setGeminiKey(ctrl.text);
-              if (ctx.mounted) Navigator.pop(ctx, true);
-            },
-            child: const Text('Save Key'),
-          ),
-        ],
       ),
     );
     ctrl.dispose();
-    if (saved == true && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Gemini 4 Hydrogen key saved')));
-      if (_snapBytes != null) await _analyzeSnap();
+    if (verifiedModel != null && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            verifiedModel.isEmpty ? 'Gemini key cleared' : 'Gemini ready ($verifiedModel)',
+          ),
+        ),
+      );
+      if (_snapBytes != null && verifiedModel.isNotEmpty) await _analyzeSnap();
     }
   }
 
