@@ -277,14 +277,170 @@ class _CalculatorTabState extends State<CalculatorTab> {
       _error = null;
     });
     try {
-      final food = await widget.api.lookupBarcode(code);
-      if (mounted) await _openCalculator(food);
+      final outcome = await widget.api.lookupBarcodeDetailed(code);
+      if (!outcome.needsNutritionEnrichment && outcome.food != null) {
+        if (mounted) await _openCalculator(outcome.food!);
+        return;
+      }
+
+      // Product found by name, but Open Food Facts had empty macros -> auto-enrich & save to DB!
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Found ${outcome.food?.foodName ?? code}. Fetching nutrition profile & saving to database...',
+            ),
+            duration: const Duration(seconds: 3),
+          ),
+        );
+      }
+      final enriched = await widget.api.autoEnrichBarcodeWithGemini(
+        barcode: code,
+        context: outcome.barcodeContext,
+      );
+      if (enriched != null) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Saved ${enriched.foodName} to global database!')),
+          );
+          await _openCalculator(enriched);
+        }
+        return;
+      }
+
+      // Ask user for a quick nutrition label snap so Gemini reads & permanently saves it
+      if (mounted) {
+        await _promptAutoAddPackagedProduct(
+          barcode: code,
+          existingName: outcome.food?.foodName,
+          barcodeContext: outcome.barcodeContext,
+        );
+      }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+        final msg = e.toString();
+        if (msg.toLowerCase().contains('not found') || msg.contains('404')) {
+          await _promptAutoAddPackagedProduct(barcode: code);
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+        }
       }
     } finally {
       if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _promptAutoAddPackagedProduct({
+    required String barcode,
+    String? existingName,
+    Map<String, dynamic>? barcodeContext,
+  }) async {
+    bool processing = false;
+    String? statusMsg;
+
+    final savedFood = await showDialog<FoodItem>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) {
+          Future<void> scanLabel(ImageSource source) async {
+            setD(() {
+              processing = true;
+              statusMsg = 'Capturing nutrition label...';
+            });
+            try {
+              final picked = await _picker.pickImage(
+                source: source,
+                maxWidth: 1400,
+                imageQuality: 90,
+                requestFullMetadata: false,
+              );
+              if (picked == null) {
+                setD(() {
+                  processing = false;
+                  statusMsg = null;
+                });
+                return;
+              }
+              setD(() => statusMsg = 'Reading product & nutrition facts via Gemini 4 Hydrogen...');
+              final bytes = await picked.readAsBytes();
+              final mergedCtx = <String, dynamic>{
+                ...?barcodeContext,
+                if (existingName != null && existingName.isNotEmpty) 'product_name': existingName,
+              };
+              final registered = await widget.api.autoEnrichBarcodeWithGemini(
+                barcode: barcode,
+                context: mergedCtx,
+                labelImageBytes: bytes,
+              );
+              if (registered != null) {
+                if (ctx.mounted) Navigator.pop(ctx, registered);
+                return;
+              }
+              setD(() {
+                processing = false;
+                statusMsg = 'Could not read nutrition table. Make sure your Gemini AI Vision Key is verified and the Nutrition Facts label is clear.';
+              });
+            } catch (e) {
+              setD(() {
+                processing = false;
+                statusMsg = 'Failed: $e';
+              });
+            }
+          }
+
+          return AlertDialog(
+            title: Text(existingName ?? 'New Product ($barcode)'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  existingName != null
+                      ? 'This item is missing nutrition numbers in the public database. Snap a quick photo of its Nutrition Facts label—NutriPulse will read all macros automatically and save it permanently.'
+                      : 'Barcode $barcode is not in our database yet! Snap the pack / Nutrition Facts label and NutriPulse will automatically add the full product & nutrition profile for everyone.',
+                  style: const TextStyle(fontSize: 12),
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    if (!kIsWeb)
+                      FilledButton.icon(
+                        onPressed: processing ? null : () => scanLabel(ImageSource.camera),
+                        icon: const Icon(Icons.photo_camera, size: 18),
+                        label: const Text('Snap Nutrition Label'),
+                      ),
+                    FilledButton.tonalIcon(
+                      onPressed: processing ? null : () => scanLabel(ImageSource.gallery),
+                      icon: const Icon(Icons.photo_library_outlined, size: 18),
+                      label: const Text('From Photo'),
+                    ),
+                  ],
+                ),
+                if (processing) ...[
+                  const SizedBox(height: 10),
+                  const LinearProgressIndicator(minHeight: 2),
+                ],
+                if (statusMsg != null) ...[
+                  const SizedBox(height: 8),
+                  Text(statusMsg!, style: const TextStyle(fontSize: 12)),
+                ],
+              ],
+            ),
+            actions: [
+              TextButton(onPressed: processing ? null : () => Navigator.pop(ctx), child: const Text('Cancel')),
+            ],
+          );
+        },
+      ),
+    );
+
+    if (savedFood != null && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Added ${savedFood.foodName} to database!')),
+      );
+      await _openCalculator(savedFood);
     }
   }
 

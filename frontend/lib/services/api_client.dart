@@ -315,10 +315,204 @@ class ApiClient {
         .toList();
   }
 
-  Future<FoodItem> lookupBarcode(String code) async {
+  Future<BarcodeLookupOutcome> lookupBarcodeDetailed(String code) async {
     final clean = code.replaceAll(RegExp(r'[^0-9A-Za-z]'), '').trim();
     final data = await _request('GET', '/api/v1/foods/barcode/$clean');
+    final food = data['food'] != null ? FoodItem.fromJson(data['food'] as Map<String, dynamic>) : null;
+    final needsEnrichment = data['needs_nutrition_enrichment'] == true;
+    final ctx = data['barcode_context'] is Map<String, dynamic>
+        ? data['barcode_context'] as Map<String, dynamic>
+        : null;
+    return BarcodeLookupOutcome(
+      food: food,
+      needsNutritionEnrichment: needsEnrichment,
+      barcodeContext: ctx,
+    );
+  }
+
+  Future<FoodItem> lookupBarcode(String code) async {
+    final outcome = await lookupBarcodeDetailed(code);
+    if (!outcome.needsNutritionEnrichment && outcome.food != null) {
+      return outcome.food!;
+    }
+    final enriched = await autoEnrichBarcodeWithGemini(
+      barcode: code,
+      context: outcome.barcodeContext,
+    );
+    if (enriched != null) return enriched;
+    if (outcome.food != null) return outcome.food!;
+    throw ApiException(404, 'Product $code found without nutrition info');
+  }
+
+  Future<FoodItem> registerBarcodeFood({
+    required String barcode,
+    required String foodName,
+    required double caloriesPer100g,
+    double proteinPer100g = 0,
+    double carbsPer100g = 0,
+    double fatsPer100g = 0,
+    double fibrePer100g = 0,
+    double? sugar,
+    double? saturatedFats,
+    double? sodium,
+    String measureName = 'serve',
+    double measureWeight = 100,
+    String? imageUrl,
+    String source = 'ai_auto_registered',
+  }) async {
+    final clean = barcode.replaceAll(RegExp(r'[^0-9A-Za-z]'), '').trim();
+    final data = await _request(
+      'POST',
+      '/api/v1/foods/barcode/register',
+      body: {
+        'barcode': clean,
+        'food_name': foodName.trim(),
+        'calories_per_100g': caloriesPer100g,
+        'protein_per_100g': proteinPer100g,
+        'carbs_per_100g': carbsPer100g,
+        'fats_per_100g': fatsPer100g,
+        'fibre_per_100g': fibrePer100g,
+        'sugar': ?sugar,
+        'saturated_fats': ?saturatedFats,
+        'sodium': ?sodium,
+        'measure_name': measureName.trim().isEmpty ? 'serve' : measureName.trim(),
+        'measure_weight': measureWeight > 0 ? measureWeight : 100,
+        'image_url': ?imageUrl,
+        'source': source,
+      },
+    );
     return FoodItem.fromJson(data['food'] as Map<String, dynamic>);
+  }
+
+  /// Automatically reads nutrition facts (from a label photo, Open Food Facts nutrition image URL,
+  /// or product title/ingredients) via Gemini 4 Hydrogen and saves it permanently to our shared DB.
+  Future<FoodItem?> autoEnrichBarcodeWithGemini({
+    required String barcode,
+    Map<String, dynamic>? context,
+    Uint8List? labelImageBytes,
+  }) async {
+    if (_explicitHttpClient) return null;
+    final apiKey = await getGeminiKey();
+    if (apiKey == null || apiKey.trim().isEmpty) return null;
+
+    String? imageBase64;
+    if (labelImageBytes != null && labelImageBytes.isNotEmpty) {
+      imageBase64 = base64Encode(labelImageBytes);
+    } else {
+      final nutUrl = context?['image_nutrition_url']?.toString();
+      if (nutUrl != null && nutUrl.startsWith('http')) {
+        try {
+          final imgResp = await _http.get(Uri.parse(nutUrl)).timeout(const Duration(seconds: 7));
+          if (imgResp.statusCode == 200 && imgResp.bodyBytes.isNotEmpty) {
+            imageBase64 = base64Encode(imgResp.bodyBytes);
+          }
+        } catch (_) {}
+      }
+    }
+
+    final productName = (context?['product_name'] ?? '').toString().trim();
+    final brands = (context?['brands'] ?? '').toString().trim();
+    final serving = (context?['serving_size'] ?? '').toString().trim();
+    final ingredients = (context?['ingredients_text'] ?? '').toString().trim();
+    final categories = (context?['categories'] ?? '').toString().trim();
+    final imageUrl = context?['image_url']?.toString();
+
+    if (imageBase64 == null && productName.isEmpty) return null;
+
+    final preferred = await getGeminiModel();
+    final discovered = await _discoverGeminiModelsDirect(apiKey.trim());
+    final candidates = <String>[
+      if (preferred != null && preferred.trim().isNotEmpty) preferred.trim(),
+      'gemini-4-hydrogen',
+      ...discovered,
+      'gemini-3.8-flash',
+      'gemini-3.5-flash',
+      'gemini-3-flash-preview',
+      'gemini-flash-latest',
+      'gemini-2.5-flash',
+    ];
+
+    final prompt = '''Extract or accurately estimate the PER-100G nutrition facts and product name for packaged barcode "$barcode".
+${productName.isNotEmpty ? 'Known product name: $productName' : ''}
+${brands.isNotEmpty ? 'Brand: $brands' : ''}
+${serving.isNotEmpty ? 'Serving info: $serving' : ''}
+${ingredients.isNotEmpty ? 'Ingredients: $ingredients' : ''}
+${categories.isNotEmpty ? 'Categories: $categories' : ''}
+${imageBase64 != null ? 'Read exact numbers from the attached package / nutrition facts label image and normalize values strictly to per 100g (or 100ml).' : 'Use official Indian/global nutrition facts for this packaged product normalized per 100g.'}
+Reply strictly in valid JSON with this exact shape:
+{"food_name":"Brand + Product Name","calories_per_100g":400,"protein_per_100g":12.5,"carbs_per_100g":60.0,"fats_per_100g":10.0,"fibre_per_100g":6.0,"sugar":8.0,"saturated_fats":2.0,"sodium_mg":150,"measure_name":"serve (40g)","measure_weight":40}''';
+
+    final tried = <String>{};
+    for (final model in candidates) {
+      if (model.isEmpty || !tried.add(model)) continue;
+      try {
+        final parts = <Map<String, dynamic>>[
+          {'text': prompt},
+          if (imageBase64 != null)
+            {
+              'inlineData': {'mimeType': 'image/jpeg', 'data': imageBase64},
+            },
+        ];
+        final uri = Uri.parse(
+          'https://generativelanguage.googleapis.com/v1beta/models/${Uri.encodeComponent(model)}:generateContent?key=${Uri.encodeQueryComponent(apiKey.trim())}',
+        );
+        final resp = await _http
+            .post(
+              uri,
+              headers: {'Content-Type': 'application/json'},
+              body: jsonEncode({
+                'contents': [
+                  {'parts': parts},
+                ],
+                'generationConfig': {'responseMimeType': 'application/json'},
+              }),
+            )
+            .timeout(const Duration(seconds: 15));
+        if (resp.statusCode != 200) continue;
+        final body = jsonDecode(resp.body) as Map<String, dynamic>;
+        final rawText = ((body['candidates'] as List?)?.firstOrNull?['content']?['parts'] as List?)
+            ?.firstOrNull?['text']
+            ?.toString();
+        if (rawText == null || rawText.trim().isEmpty) continue;
+        final cleaned = rawText
+            .trim()
+            .replaceFirst(RegExp(r'^```json\s*', caseSensitive: false), '')
+            .replaceFirst(RegExp(r'^```\s*'), '')
+            .replaceFirst(RegExp(r'```$'), '')
+            .trim();
+        final start = cleaned.indexOf('{');
+        final end = cleaned.lastIndexOf('}');
+        final slice = (start >= 0 && end > start) ? cleaned.substring(start, end + 1) : cleaned;
+        final parsed = jsonDecode(slice) as Map<String, dynamic>;
+        final cal = (parsed['calories_per_100g'] as num?)?.toDouble() ?? 0;
+        final pro = (parsed['protein_per_100g'] as num?)?.toDouble() ?? 0;
+        final carb = (parsed['carbs_per_100g'] as num?)?.toDouble() ?? 0;
+        final fat = (parsed['fats_per_100g'] as num?)?.toDouble() ?? 0;
+        if (cal <= 0 && pro <= 0 && carb <= 0 && fat <= 0) continue;
+
+        final resolvedName = (parsed['food_name']?.toString().trim().isNotEmpty ?? false)
+            ? parsed['food_name'].toString().trim()
+            : (productName.isNotEmpty ? productName : 'Packaged Item ($barcode)');
+
+        return await registerBarcodeFood(
+          barcode: barcode,
+          foodName: resolvedName,
+          caloriesPer100g: cal,
+          proteinPer100g: pro,
+          carbsPer100g: carb,
+          fatsPer100g: fat,
+          fibrePer100g: (parsed['fibre_per_100g'] as num?)?.toDouble() ?? 0,
+          sugar: (parsed['sugar'] as num?)?.toDouble(),
+          saturatedFats: (parsed['saturated_fats'] as num?)?.toDouble(),
+          sodium: (parsed['sodium_mg'] as num?)?.toDouble(),
+          measureName: parsed['measure_name']?.toString() ?? 'serve',
+          measureWeight: (parsed['measure_weight'] as num?)?.toDouble() ?? 100,
+          imageUrl: imageUrl,
+          source: 'gemini_auto_saved',
+        );
+      } catch (_) {}
+    }
+    return null;
   }
 
   /// Uses the user's saved Gemini Vision key (if configured) as fallback

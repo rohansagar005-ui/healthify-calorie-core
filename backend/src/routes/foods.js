@@ -169,7 +169,9 @@ function formatGlobalFood(row) {
     canonical_food_name: row.food_name,
     food_category: row.food_category || 'PF',
     food_group: classifyFoodGroup(row.food_name, row.food_category || 'PF'),
-    image_url: null,
+    image_url: row.image_url || null,
+    barcode: row.barcode || null,
+    source: row.source || null,
     calories_per_100g: round2(row.calories),
     protein_per_100g: round2(row.protein),
     fats_per_100g: round2(row.fats),
@@ -495,68 +497,425 @@ router.get('/diet-plan', requireAuth, (req, res) => {
   return res.json({ daily_calorie_budget: dailyBudget, goal_type: user?.goal_type || 'maintain', meals });
 });
 
+function extractOffNutrition(p) {
+  const n = p?.nutriments || {};
+  const serveGramsRaw = Number(
+    p?.serving_quantity ||
+      String(p?.serving_size || '').match(/(\d+(?:\.\d+)?)\s*(?:g|ml)/i)?.[1] ||
+      100
+  );
+  const serveGrams = serveGramsRaw > 0 ? serveGramsRaw : 100;
+  const factor = 100 / serveGrams;
+
+  const num = (v) => (v != null && v !== '' && Number.isFinite(Number(v)) ? Number(v) : null);
+
+  let calories =
+    num(n['energy-kcal_100g']) ??
+    num(n['energy-kcal_value']) ??
+    (num(n['energy-kj_100g']) != null ? num(n['energy-kj_100g']) / 4.184 : null) ??
+    (num(n['energy_100g']) != null ? num(n['energy_100g']) / 4.184 : null);
+
+  let protein = num(n.proteins_100g) ?? num(n.proteins_value);
+  let carbs = num(n.carbohydrates_100g) ?? num(n.carbohydrates_value);
+  let fats = num(n.fat_100g) ?? num(n.fat_value);
+  let fibre = num(n.fiber_100g) ?? num(n.fiber_value);
+  let sugar = num(n.sugars_100g) ?? num(n.sugars_value);
+  let saturatedFats = num(n['saturated-fat_100g']) ?? num(n['saturated-fat_value']);
+  let sodiumMg =
+    num(n.sodium_100g) != null
+      ? num(n.sodium_100g) * 1000
+      : num(n.salt_100g) != null
+        ? (num(n.salt_100g) / 2.5) * 1000
+        : null;
+
+  // Fallback: if Open Food Facts only recorded "_serving" fields, normalize to 100g
+  const has100g = (calories ?? 0) > 0 || (protein ?? 0) > 0 || (carbs ?? 0) > 0 || (fats ?? 0) > 0;
+  if (!has100g) {
+    const sCal =
+      num(n['energy-kcal_serving']) ??
+      (num(n['energy-kj_serving']) != null ? num(n['energy-kj_serving']) / 4.184 : null) ??
+      (num(n['energy_serving']) != null ? num(n['energy_serving']) / 4.184 : null);
+    const sPro = num(n.proteins_serving);
+    const sCarb = num(n.carbohydrates_serving);
+    const sFat = num(n.fat_serving);
+    const sFib = num(n.fiber_serving);
+    if ((sCal ?? 0) > 0 || (sPro ?? 0) > 0 || (sCarb ?? 0) > 0 || (sFat ?? 0) > 0) {
+      if (sCal != null) calories = sCal * factor;
+      if (sPro != null) protein = sPro * factor;
+      if (sCarb != null) carbs = sCarb * factor;
+      if (sFat != null) fats = sFat * factor;
+      if (sFib != null) fibre = sFib * factor;
+      if (sugar == null && num(n.sugars_serving) != null) sugar = num(n.sugars_serving) * factor;
+      if (saturatedFats == null && num(n['saturated-fat_serving']) != null) {
+        saturatedFats = num(n['saturated-fat_serving']) * factor;
+      }
+      if (sodiumMg == null && num(n.sodium_serving) != null) {
+        sodiumMg = num(n.sodium_serving) * 1000 * factor;
+      }
+    }
+  }
+
+  protein = protein ?? 0;
+  carbs = carbs ?? 0;
+  fats = fats ?? 0;
+  fibre = fibre ?? 0;
+  if ((calories ?? 0) <= 0 && (protein > 0 || carbs > 0 || fats > 0)) {
+    calories = protein * 4 + carbs * 4 + fats * 9;
+  }
+  calories = calories ?? 0;
+
+  const hasNutrition = calories > 0 || protein > 0 || carbs > 0 || fats > 0;
+  return {
+    hasNutrition,
+    serveGrams,
+    measureName: p?.serving_size ? String(p.serving_size).slice(0, 30) : 'serve',
+    calories: round2(calories),
+    protein: round2(protein),
+    fats: round2(fats),
+    carbs: round2(carbs),
+    fibre: round2(fibre),
+    sugar: sugar != null ? round2(sugar) : null,
+    saturated_fats: saturatedFats != null ? round2(saturatedFats) : null,
+    cholesterol: num(n.cholesterol_100g) != null ? round2(num(n.cholesterol_100g) * 1000) : null,
+    sodium: sodiumMg != null ? round2(sodiumMg) : null,
+    calcium: num(n.calcium_100g) != null ? round2(num(n.calcium_100g) * 1000) : null,
+    iron: num(n.iron_100g) != null ? round2(num(n.iron_100g) * 1000) : null,
+    vitamin_c: num(n['vitamin-c_100g']) != null ? round2(num(n['vitamin-c_100g']) * 1000) : null,
+    vitamin_a: num(n['vitamin-a_100g']) != null ? round2(num(n['vitamin-a_100g']) * 1000000) : null,
+    magnesium: num(n.magnesium_100g) != null ? round2(num(n.magnesium_100g) * 1000) : null,
+    zinc: num(n.zinc_100g) != null ? round2(num(n.zinc_100g) * 1000) : null,
+  };
+}
+
+async function upsertGlobalBarcodeFood({
+  barcode,
+  food_name,
+  food_category = 'PF',
+  calories = 0,
+  protein = 0,
+  fats = 0,
+  carbs = 0,
+  fibre = 0,
+  sugar = null,
+  saturated_fats = null,
+  cholesterol = null,
+  sodium = null,
+  calcium = null,
+  iron = null,
+  vitamin_c = null,
+  vitamin_a = null,
+  magnesium = null,
+  zinc = null,
+  measure_name = 'serve',
+  measure_weight = 100,
+  image_url = null,
+  source = 'community',
+}) {
+  const cleanCode = String(barcode || '').replace(/[^0-9A-Za-z]/g, '').trim();
+  const fdcId = numericIdFromCode(`bc_${cleanCode || food_name}`);
+  appDb
+    .prepare(
+      `INSERT INTO global_foods_cache (
+        fdc_id, food_name, food_category, calories, protein, fats, carbs, fibre,
+        sugar, saturated_fats, cholesterol, sodium, calcium, iron, vitamin_c, vitamin_a, magnesium, zinc,
+        measure_name, measure_weight, barcode, image_url, source
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(fdc_id) DO UPDATE SET
+        food_name = excluded.food_name,
+        calories = excluded.calories,
+        protein = excluded.protein,
+        fats = excluded.fats,
+        carbs = excluded.carbs,
+        fibre = excluded.fibre,
+        sugar = excluded.sugar,
+        saturated_fats = excluded.saturated_fats,
+        cholesterol = excluded.cholesterol,
+        sodium = excluded.sodium,
+        calcium = excluded.calcium,
+        iron = excluded.iron,
+        vitamin_c = excluded.vitamin_c,
+        vitamin_a = excluded.vitamin_a,
+        magnesium = excluded.magnesium,
+        zinc = excluded.zinc,
+        measure_name = excluded.measure_name,
+        measure_weight = excluded.measure_weight,
+        barcode = excluded.barcode,
+        image_url = COALESCE(excluded.image_url, global_foods_cache.image_url),
+        source = excluded.source`
+    )
+    .run(
+      fdcId,
+      String(food_name).trim(),
+      String(food_category || 'PF'),
+      round2(Number(calories || 0)),
+      round2(Number(protein || 0)),
+      round2(Number(fats || 0)),
+      round2(Number(carbs || 0)),
+      round2(Number(fibre || 0)),
+      sugar != null ? round2(Number(sugar)) : null,
+      saturated_fats != null ? round2(Number(saturated_fats)) : null,
+      cholesterol != null ? round2(Number(cholesterol)) : null,
+      sodium != null ? round2(Number(sodium)) : null,
+      calcium != null ? round2(Number(calcium)) : null,
+      iron != null ? round2(Number(iron)) : null,
+      vitamin_c != null ? round2(Number(vitamin_c)) : null,
+      vitamin_a != null ? round2(Number(vitamin_a)) : null,
+      magnesium != null ? round2(Number(magnesium)) : null,
+      zinc != null ? round2(Number(zinc)) : null,
+      String(measure_name || 'serve').slice(0, 30),
+      Number(measure_weight) > 0 ? Number(measure_weight) : 100,
+      cleanCode || null,
+      image_url || null,
+      source || 'community'
+    );
+
+  const saved = appDb.prepare('SELECT * FROM global_foods_cache WHERE fdc_id = ?').get(fdcId);
+  await firestoreSync.upsertDoc('global_foods_cache', saved);
+  return saved;
+}
+
 router.get('/barcode/:code', requireAuth, async (req, res) => {
   const code = String(req.params.code || '').replace(/[^0-9A-Za-z]/g, '').trim();
   if (!code || code.length < 4) {
     return res.status(400).json({ error: 'Valid barcode digits are required' });
   }
   try {
-    const resp = await fetch(`https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(code)}.json`, {
-      headers: { 'User-Agent': 'HealthifyCalorieCore/1.0' },
-    });
-    if (!resp.ok) return res.status(404).json({ error: `No product found for barcode ${code}` });
-    const data = await resp.json();
-    if (data?.status !== 1 || !data?.product) {
-      return res.status(404).json({ error: `Barcode ${code} not found in Open Food Facts` });
+    // 1. Check our global barcode database (persisted in SQLite + Firestore) first
+    const cachedRow = appDb
+      .prepare('SELECT * FROM global_foods_cache WHERE barcode = ? LIMIT 1')
+      .get(code);
+    if (
+      cachedRow &&
+      (Number(cachedRow.calories) > 0 ||
+        Number(cachedRow.protein) > 0 ||
+        Number(cachedRow.carbs) > 0 ||
+        Number(cachedRow.fats) > 0)
+    ) {
+      return res.json({
+        food: formatGlobalFood(cachedRow),
+        needs_nutrition_enrichment: false,
+      });
     }
-    const p = data.product;
-    const n = p.nutriments || {};
-    const foodName = String(p.product_name || p.generic_name || `Packaged Item (${code})`).trim();
-    const calories = Number(n['energy-kcal_100g'] || (n['energy_100g'] ? Number(n['energy_100g']) / 4.184 : 0));
-    const protein = Number(n.proteins_100g || 0);
-    const carbs = Number(n.carbohydrates_100g || 0);
-    const fats = Number(n.fat_100g || 0);
-    const fibre = Number(n.fiber_100g || 0);
-    const serveGrams = Number(String(p.serving_size || '').match(/(\d+(?:\.\d+)?)\s*g/i)?.[1] || 100);
 
-    // Save in user custom_foods so user can log & recalculate directly in Diary!
-    const existing = appDb
-      .prepare('SELECT * FROM custom_foods WHERE user_id = ? AND food_name = ? LIMIT 1')
-      .get(req.user.id, foodName);
+    // 2. Query Open Food Facts & USDA FoodData Central in parallel
+    const offPromise = fetch(`https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(code)}.json`, {
+      headers: { 'User-Agent': 'NutriPulse/1.0 (nutrition tracker)' },
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null);
 
-    let customRow = existing;
-    if (!customRow) {
-      const info = appDb
-        .prepare(
-          `INSERT INTO custom_foods (
-            user_id, food_name, food_category, calories, protein, fats, carbs, fibre,
-            sugar, saturated_fats, sodium, measure_name, measure_weight
-          ) VALUES (?, ?, 'PF', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    const usdaPromise = fetch(
+      `https://api.nal.usda.gov/fdc/v1/foods/search?api_key=${encodeURIComponent(config.usdaApiKey)}&query=${encodeURIComponent(code)}&pageSize=5`
+    )
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null);
+
+    const [offData, usdaData] = await Promise.all([offPromise, usdaPromise]);
+
+    // Check USDA FoodData Central barcode match first if complete
+    const usdaMatch = (usdaData?.foods || []).find(
+      (f) => String(f?.gtinUpc || '').replace(/^0+/, '') === code.replace(/^0+/, '')
+    );
+    if (usdaMatch && usdaMatch.description) {
+      const nutrients = new Map((usdaMatch.foodNutrients || []).map((x) => [String(x.nutrientNumber || ''), Number(x.value || 0)]));
+      const kcal = nutrients.get('208') ?? 0;
+      const p = nutrients.get('203') ?? 0;
+      const f = nutrients.get('204') ?? 0;
+      const c = nutrients.get('205') ?? 0;
+      if (kcal > 0 || p > 0 || f > 0 || c > 0) {
+        const brand = usdaMatch.brandOwner || usdaMatch.brandName || '';
+        const fullName = brand && !String(usdaMatch.description).toLowerCase().includes(String(brand).toLowerCase())
+          ? `${brand} ${usdaMatch.description}`.trim()
+          : String(usdaMatch.description).trim();
+        const serveW = Number(usdaMatch.servingSize) > 0 ? Number(usdaMatch.servingSize) : 100;
+        const serveN = usdaMatch.servingSizeUnit ? `${serveW}${usdaMatch.servingSizeUnit}` : '100g';
+        const saved = await upsertGlobalBarcodeFood({
+          barcode: code,
+          food_name: fullName,
+          calories: kcal,
+          protein: p,
+          fats: f,
+          carbs: c,
+          fibre: nutrients.get('291') ?? 0,
+          sugar: nutrients.get('269') ?? null,
+          saturated_fats: nutrients.get('606') ?? null,
+          cholesterol: nutrients.get('601') ?? null,
+          sodium: nutrients.get('307') ?? null,
+          calcium: nutrients.get('301') ?? null,
+          iron: nutrients.get('303') ?? null,
+          vitamin_c: nutrients.get('401') ?? null,
+          vitamin_a: nutrients.get('320') ?? null,
+          magnesium: nutrients.get('304') ?? null,
+          zinc: nutrients.get('309') ?? null,
+          measure_name: serveN,
+          measure_weight: serveW,
+          source: 'usda_barcode',
+        });
+        return res.json({
+          food: formatGlobalFood(saved),
+          needs_nutrition_enrichment: false,
+        });
+      }
+    }
+
+    if (offData?.status === 1 && offData?.product) {
+      const p = offData.product;
+      const rawName = String(p.product_name || p.product_name_en || p.generic_name || '').trim();
+      const brand = String(p.brands || '').split(',')[0].trim();
+      const foodName = rawName
+        ? brand && !rawName.toLowerCase().includes(brand.toLowerCase())
+          ? `${brand} ${rawName}`
+          : rawName
+        : `Packaged Item (${code})`;
+      const imageUrl = p.image_front_small_url || p.image_front_url || p.image_url || null;
+      const nutritionImageUrl = p.image_nutrition_url || p.image_nutrition_small_url || null;
+
+      let nutr = extractOffNutrition(p);
+
+      // If Open Food Facts entry had product name ONLY without macros, search OFF text + local/brand catalog
+      if (!nutr.hasNutrition && rawName.length >= 3) {
+        const similarOff = await fetch(
+          `https://world.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(foodName)}&search_simple=1&action=process&json=1&page_size=5&fields=product_name,brands,nutriments,serving_size,serving_quantity`,
+          { headers: { 'User-Agent': 'NutriPulse/1.0 (nutrition tracker)' } }
         )
-        .run(
-          req.user.id,
-          foodName,
-          round2(calories),
-          round2(protein),
-          round2(fats),
-          round2(carbs),
-          round2(fibre),
-          n.sugars_100g != null ? round2(n.sugars_100g) : null,
-          n['saturated-fat_100g'] != null ? round2(n['saturated-fat_100g']) : null,
-          n.sodium_100g != null ? round2(Number(n.sodium_100g) * 1000) : null,
-          p.serving_size ? String(p.serving_size).slice(0, 30) : 'serve',
-          serveGrams > 0 ? serveGrams : 100
-        );
-      customRow = appDb.prepare('SELECT * FROM custom_foods WHERE id = ?').get(Number(info.lastInsertRowid));
-      await firestoreSync.upsertDoc('custom_foods', customRow);
+          .then((r) => (r.ok ? r.json() : null))
+          .catch(() => null);
+        for (const cand of similarOff?.products || []) {
+          const candNutr = extractOffNutrition(cand);
+          if (candNutr.hasNutrition) {
+            nutr = candNutr;
+            break;
+          }
+        }
+      }
+
+      if (nutr.hasNutrition) {
+        const saved = await upsertGlobalBarcodeFood({
+          barcode: code,
+          food_name: foodName,
+          calories: nutr.calories,
+          protein: nutr.protein,
+          fats: nutr.fats,
+          carbs: nutr.carbs,
+          fibre: nutr.fibre,
+          sugar: nutr.sugar,
+          saturated_fats: nutr.saturated_fats,
+          cholesterol: nutr.cholesterol,
+          sodium: nutr.sodium,
+          calcium: nutr.calcium,
+          iron: nutr.iron,
+          vitamin_c: nutr.vitamin_c,
+          vitamin_a: nutr.vitamin_a,
+          magnesium: nutr.magnesium,
+          zinc: nutr.zinc,
+          measure_name: nutr.measureName,
+          measure_weight: nutr.serveGrams,
+          image_url: imageUrl,
+          source: 'openfoodfacts',
+        });
+        return res.json({
+          food: formatGlobalFood(saved),
+          needs_nutrition_enrichment: false,
+        });
+      }
+
+      // Product found by barcode, but nutrition profile is empty on Open Food Facts
+      const previewRow = {
+        fdc_id: numericIdFromCode(`bc_${code}`),
+        food_name: foodName,
+        food_category: 'PF',
+        calories: 0,
+        protein: 0,
+        fats: 0,
+        carbs: 0,
+        fibre: 0,
+        measure_name: nutr.measureName,
+        measure_weight: nutr.serveGrams,
+        barcode: code,
+        image_url: imageUrl,
+        source: 'openfoodfacts_partial',
+      };
+      return res.json({
+        food: formatGlobalFood(previewRow),
+        needs_nutrition_enrichment: true,
+        barcode_context: {
+          barcode: code,
+          product_name: foodName,
+          brands: p.brands || '',
+          serving_size: p.serving_size || '',
+          serve_grams: nutr.serveGrams,
+          ingredients_text: p.ingredients_text || '',
+          categories: p.categories || '',
+          image_url: imageUrl,
+          image_nutrition_url: nutritionImageUrl,
+        },
+      });
     }
 
-    const formatted = formatCustomFood(customRow);
-    formatted.image_url = p.image_front_small_url || p.image_url || null;
-    formatted.barcode = code;
-    return res.json({ food: formatted });
+    return res.status(404).json({ error: `Barcode ${code} not found in global databases` });
   } catch (err) {
     return res.status(502).json({ error: `Barcode lookup failed: ${err.message}` });
+  }
+});
+
+router.post('/barcode/register', requireAuth, async (req, res) => {
+  try {
+    const {
+      barcode,
+      food_name,
+      calories_per_100g,
+      protein_per_100g = 0,
+      carbs_per_100g = 0,
+      fats_per_100g = 0,
+      fibre_per_100g = 0,
+      sugar = null,
+      saturated_fats = null,
+      cholesterol = null,
+      sodium = null,
+      calcium = null,
+      iron = null,
+      vitamin_c = null,
+      vitamin_a = null,
+      magnesium = null,
+      zinc = null,
+      measure_name = 'serve',
+      measure_weight = 100,
+      image_url = null,
+      source = 'ai_auto_registered',
+    } = req.body || {};
+
+    const cleanCode = String(barcode || '').replace(/[^0-9A-Za-z]/g, '').trim();
+    if (!cleanCode || cleanCode.length < 4 || !food_name || calories_per_100g == null) {
+      return res.status(400).json({ error: 'barcode, food_name, and calories_per_100g are required' });
+    }
+
+    const saved = await upsertGlobalBarcodeFood({
+      barcode: cleanCode,
+      food_name,
+      calories: calories_per_100g,
+      protein: protein_per_100g,
+      fats: fats_per_100g,
+      carbs: carbs_per_100g,
+      fibre: fibre_per_100g,
+      sugar,
+      saturated_fats,
+      cholesterol,
+      sodium,
+      calcium,
+      iron,
+      vitamin_c,
+      vitamin_a,
+      magnesium,
+      zinc,
+      measure_name,
+      measure_weight,
+      image_url,
+      source,
+    });
+
+    return res.status(201).json({ food: formatGlobalFood(saved) });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
   }
 });
 

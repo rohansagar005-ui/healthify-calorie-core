@@ -371,6 +371,36 @@ test('workouts, saved meals, water, weight, sleep, steps, and fasting trackers',
   assert.ok(brandSearch.data.items.some((f) => /True Elements Rolled Oats/i.test(f.food_name)));
   assert.ok(brandSearch.data.items.some((f) => /True Elements.*Muesli/i.test(f.food_name)));
 
+  // Auto-register a newly introduced packaged barcode food and retrieve it by barcode & search
+  const regBarcode = await req(
+    'POST',
+    '/api/v1/foods/barcode/register',
+    {
+      barcode: '8909998887771',
+      food_name: 'Whole Truth Choco Hazelnut Bar',
+      calories_per_100g: 425,
+      protein_per_100g: 24,
+      carbs_per_100g: 36,
+      fats_per_100g: 19,
+      fibre_per_100g: 7.5,
+      measure_name: 'bar (50g)',
+      measure_weight: 50,
+    },
+    accessToken
+  );
+  assert.equal(regBarcode.status, 201);
+  assert.equal(regBarcode.data.food.barcode, '8909998887771');
+  assert.equal(regBarcode.data.food.calories_per_100g, 425);
+
+  const bcLookup = await req('GET', '/api/v1/foods/barcode/8909998887771', null, accessToken);
+  assert.equal(bcLookup.status, 200);
+  assert.equal(bcLookup.data.needs_nutrition_enrichment, false);
+  assert.equal(bcLookup.data.food.food_name, 'Whole Truth Choco Hazelnut Bar');
+
+  const bcSearch = await req('GET', '/api/v1/foods/search?q=Hazelnut%20Bar&include_global=true', null, accessToken);
+  assert.equal(bcSearch.status, 200);
+  assert.ok(bcSearch.data.items.some((f) => f.food_name === 'Whole Truth Choco Hazelnut Bar'));
+
   const streaksRes = await req('GET', '/api/v1/trackers/streaks', null, accessToken);
   assert.equal(streaksRes.status, 200);
   assert.ok(Array.isArray(streaksRes.data.badges));

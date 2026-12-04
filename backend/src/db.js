@@ -313,6 +313,12 @@ ensureColumns(
   'custom_foods',
   microCols.map(([c]) => [c, 'REAL DEFAULT NULL'])
 );
+ensureColumns('global_foods_cache', [
+  ['barcode', 'TEXT DEFAULT NULL'],
+  ['image_url', 'TEXT DEFAULT NULL'],
+  ['source', 'TEXT DEFAULT NULL'],
+]);
+appDb.exec('CREATE INDEX IF NOT EXISTS idx_global_foods_barcode ON global_foods_cache(barcode);');
 
 const { createFirestoreSync } = require('./firestoreSync');
 

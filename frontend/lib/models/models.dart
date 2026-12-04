@@ -336,6 +336,18 @@ class SnapAnalysisResult {
       );
 }
 
+class BarcodeLookupOutcome {
+  final FoodItem? food;
+  final bool needsNutritionEnrichment;
+  final Map<String, dynamic>? barcodeContext;
+
+  const BarcodeLookupOutcome({
+    this.food,
+    this.needsNutritionEnrichment = false,
+    this.barcodeContext,
+  });
+}
+
 class FoodLogEntry {
   final int id;
   final String diaryDate;

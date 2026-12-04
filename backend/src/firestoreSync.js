@@ -16,6 +16,7 @@ const TABLES_IN_ORDER = [
   { table: 'steps_logs', docKey: (r) => `${r.user_id}_${r.diary_date}` },
   { table: 'fasting_sessions', docKey: (r) => String(r.id) },
   { table: 'progress_photos', docKey: (r) => String(r.id) },
+  { table: 'global_foods_cache', docKey: (r) => String(r.fdc_id) },
 ];
 
 const TABLE_MAP = new Map(TABLES_IN_ORDER.map((t) => [t.table, t]));
