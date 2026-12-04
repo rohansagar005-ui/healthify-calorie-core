@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:healthify_calorie_app/main.dart';
 import 'package:healthify_calorie_app/models/models.dart';
+import 'package:healthify_calorie_app/screens/calculator_tab.dart';
 import 'package:healthify_calorie_app/screens/home_screen.dart';
 import 'package:healthify_calorie_app/screens/onboarding_screen.dart';
 import 'package:healthify_calorie_app/services/api_client.dart';
@@ -479,5 +480,114 @@ void main() {
 
     final ean8Bits = encodeEan8('96385074');
     expect(BarcodeImageReader.decodeFromRgba(renderBits(ean8Bits), ean8Bits.length * 3, 60), '96385074');
+  });
+
+  testWidgets('missing packaged barcode opens non-AI add nutrition dialog and saves scaled values', (tester) async {
+    Map<String, dynamic>? registeredBody;
+    var geminiCalled = false;
+
+    final mockApi = ApiClient(
+      client: MockClient((req) async {
+        if (req.url.host.contains('googleapis.com')) {
+          geminiCalled = true;
+        }
+        final p = req.url.path;
+        if (p.endsWith('/foods/recent') || p.endsWith('/foods/search')) {
+          return http.Response(jsonEncode({'foods': []}), 200);
+        }
+        if (p.endsWith('/foods/barcode/8901234567890')) {
+          return http.Response(jsonEncode({'error': 'Not found'}), 404);
+        }
+        if (p.endsWith('/foods/barcode/register') && req.method == 'POST') {
+          registeredBody = jsonDecode(req.body) as Map<String, dynamic>;
+          return http.Response(
+            jsonEncode({
+              'food': {
+                'food_id': 9001,
+                'is_custom_food': false,
+                'food_name': registeredBody!['food_name'],
+                'food_category': 'S',
+                'calories_per_100g': registeredBody!['calories_per_100g'],
+                'protein_per_100g': registeredBody!['protein_per_100g'],
+                'carbs_per_100g': registeredBody!['carbs_per_100g'],
+                'fats_per_100g': registeredBody!['fats_per_100g'],
+                'fibre_per_100g': registeredBody!['fibre_per_100g'],
+                'default_measure': {
+                  'measure_id': 90011,
+                  'food_id': 9001,
+                  'measure_name': registeredBody!['measure_name'],
+                  'measure_weight': registeredBody!['measure_weight'],
+                },
+                'measures': [
+                  {
+                    'measure_id': 90011,
+                    'food_id': 9001,
+                    'measure_name': registeredBody!['measure_name'],
+                    'measure_weight': registeredBody!['measure_weight'],
+                  },
+                ],
+                'pfcf': {
+                  'percentages': {'protein': 12.0, 'fats': 20.0, 'carbs': 68.0, 'fibre': 5.0},
+                  'balance': {'protein': 'MED', 'fats': 'LOW', 'carbs': 'HIGH', 'fibre': 'LOW'},
+                },
+              },
+            }),
+            201,
+          );
+        }
+        return http.Response('{}', 200);
+      }),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: CalculatorTab(
+            api: mockApi,
+            initialMealType: 'B',
+            selectedDate: '2026-12-04',
+            onFoodLogged: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Tap Barcode Lookup icon in CalculatorTab
+    await tester.tap(find.byIcon(Icons.qr_code_scanner));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Packaged Food Barcode'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).last, '8901234567890');
+    await tester.tap(find.text('Lookup'));
+    await tester.pumpAndSettle();
+
+    // User-friendly dialog opens without calling Gemini AI
+    expect(geminiCalled, isFalse);
+    expect(find.text('New Packaged Food'), findsOneWidget);
+    expect(find.text('From Photo'), findsOneWidget);
+
+    await tester.enterText(find.widgetWithText(TextField, 'Product Name *'), 'True Elements Muesli');
+    await tester.enterText(find.widgetWithText(TextField, 'Serving Weight (g)'), '50');
+    await tester.tap(find.text('Per Serving'));
+    await tester.pump();
+    await tester.enterText(find.widgetWithText(TextField, 'Calories (kcal) *'), '200');
+    await tester.enterText(find.widgetWithText(TextField, 'Protein (g)'), '6');
+    await tester.enterText(find.widgetWithText(TextField, 'Carbs (g)'), '30');
+    await tester.enterText(find.widgetWithText(TextField, 'Fats (g)'), '4');
+
+    final saveBtn = find.text('Save & Log');
+    await tester.ensureVisible(saveBtn);
+    await tester.tap(saveBtn);
+    await tester.pumpAndSettle();
+
+    expect(geminiCalled, isFalse);
+    expect(registeredBody, isNotNull);
+    expect(registeredBody!['barcode'], '8901234567890');
+    expect(registeredBody!['food_name'], 'True Elements Muesli');
+    expect(registeredBody!['source'], 'user_contributed');
+    expect(registeredBody!['calories_per_100g'], 400.0);
+    expect(registeredBody!['protein_per_100g'], 12.0);
+    expect(find.byType(FoodCalculatorSheet), findsOneWidget);
   });
 }

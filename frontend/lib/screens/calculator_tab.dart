@@ -147,187 +147,51 @@ class _CalculatorTabState extends State<CalculatorTab> {
   }
 
   Future<void> _openBarcodeLookup() async {
-    final codeCtrl = TextEditingController();
-    bool scanning = false;
-    String? scanStatus;
-    bool scanError = false;
-
     final code = await showDialog<String>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setD) {
-          Future<void> scanSource(ImageSource source) async {
-            setD(() {
-              scanning = true;
-              scanStatus = 'Opening ${source == ImageSource.camera ? "camera" : "gallery"}...';
-              scanError = false;
-            });
-            try {
-              final picked = await _picker.pickImage(
-                source: source,
-                maxWidth: 1400,
-                imageQuality: 92,
-                requestFullMetadata: false,
-              );
-              if (picked == null) {
-                setD(() {
-                  scanning = false;
-                  scanStatus = null;
-                });
-                return;
-              }
-              setD(() => scanStatus = 'Reading barcode...');
-              final bytes = await picked.readAsBytes();
-              var decoded = await BarcodeImageReader.decodeFromBytes(bytes);
-              if (decoded == null || decoded.isEmpty) {
-                setD(() => scanStatus = 'Trying Gemini barcode reader...');
-                decoded = await widget.api.readBarcodeDigitsWithGemini(base64Encode(bytes));
-              }
-              if (decoded != null && decoded.isNotEmpty) {
-                codeCtrl.text = decoded;
-                if (ctx.mounted) {
-                  Navigator.pop(ctx, decoded);
-                }
-                return;
-              }
-              setD(() {
-                scanning = false;
-                scanError = true;
-                scanStatus = 'Could not read bars clearly. Hold camera closer/steady on the barcode or type digits below.';
-              });
-            } catch (e) {
-              setD(() {
-                scanning = false;
-                scanError = true;
-                scanStatus = 'Scan failed: $e';
-              });
-            }
-          }
-
-          return AlertDialog(
-            title: const Text('Packaged Food Barcode'),
-            content: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const Text(
-                    'Scan the EAN/UPC barcode directly with your camera or a photo, or type the digits below.',
-                    style: TextStyle(fontSize: 12),
-                  ),
-                  const SizedBox(height: 12),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      if (!kIsWeb)
-                        FilledButton.icon(
-                          onPressed: scanning ? null : () => scanSource(ImageSource.camera),
-                          icon: const Icon(Icons.qr_code_scanner, size: 18),
-                          label: const Text('Scan Barcode'),
-                        ),
-                      FilledButton.tonalIcon(
-                        onPressed: scanning ? null : () => scanSource(ImageSource.gallery),
-                        icon: const Icon(Icons.photo_library_outlined, size: 18),
-                        label: const Text('From Photo'),
-                      ),
-                    ],
-                  ),
-                  if (scanning) ...[
-                    const SizedBox(height: 10),
-                    const LinearProgressIndicator(minHeight: 2),
-                  ],
-                  if (scanStatus != null) ...[
-                    const SizedBox(height: 8),
-                    Text(
-                      scanStatus!,
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: scanError ? Theme.of(ctx).colorScheme.error : Theme.of(ctx).colorScheme.primary,
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: codeCtrl,
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(
-                      labelText: 'Or enter EAN / UPC barcode digits',
-                      hintText: 'e.g. 8901058851755 or 3017620422003',
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            actions: [
-              TextButton(onPressed: scanning ? null : () => Navigator.pop(ctx), child: const Text('Cancel')),
-              FilledButton(
-                onPressed: scanning ? null : () => Navigator.pop(ctx, codeCtrl.text.trim()),
-                child: const Text('Lookup'),
-              ),
-            ],
-          );
-        },
-      ),
+      builder: (_) => _BarcodeEntryDialog(picker: _picker),
     );
-    codeCtrl.dispose();
     if (code == null || code.isEmpty) return;
     setState(() {
       _loading = true;
       _error = null;
     });
+    BarcodeLookupOutcome? outcome;
+    Object? lookupErr;
     try {
-      final outcome = await widget.api.lookupBarcodeDetailed(code);
-      if (!outcome.needsNutritionEnrichment && outcome.food != null) {
-        if (mounted) await _openCalculator(outcome.food!);
-        return;
-      }
-
-      // Product found by name, but Open Food Facts had empty macros -> auto-enrich & save to DB!
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'Found ${outcome.food?.foodName ?? code}. Fetching nutrition profile & saving to database...',
-            ),
-            duration: const Duration(seconds: 3),
-          ),
-        );
-      }
-      final enriched = await widget.api.autoEnrichBarcodeWithGemini(
-        barcode: code,
-        context: outcome.barcodeContext,
-      );
-      if (enriched != null) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Saved ${enriched.foodName} to global database!')),
-          );
-          await _openCalculator(enriched);
-        }
-        return;
-      }
-
-      // Ask user for a quick nutrition label snap so Gemini reads & permanently saves it
-      if (mounted) {
-        await _promptAutoAddPackagedProduct(
-          barcode: code,
-          existingName: outcome.food?.foodName,
-          barcodeContext: outcome.barcodeContext,
-        );
-      }
+      outcome = await widget.api.lookupBarcodeDetailed(code);
     } catch (e) {
-      if (mounted) {
-        final msg = e.toString();
-        if (msg.toLowerCase().contains('not found') || msg.contains('404')) {
-          await _promptAutoAddPackagedProduct(barcode: code);
-        } else {
-          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
-        }
-      }
+      lookupErr = e;
     } finally {
       if (mounted) setState(() => _loading = false);
     }
+    if (!mounted) return;
+
+    if (lookupErr != null) {
+      final msg = lookupErr.toString().toLowerCase();
+      if (msg.contains('not found') || msg.contains('404')) {
+        await _promptAutoAddPackagedProduct(barcode: code);
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Couldn’t look up that barcode right now. Please try again.'),
+          ),
+        );
+      }
+      return;
+    }
+
+    if (outcome != null && !outcome.needsNutritionEnrichment && outcome.food != null) {
+      await _openCalculator(outcome.food!);
+      return;
+    }
+
+    // Friendly non-AI flow: let user snap the Nutrition Facts label & fill missing details
+    await _promptAutoAddPackagedProduct(
+      barcode: code,
+      existingName: outcome?.food?.foodName,
+      barcodeContext: outcome?.barcodeContext,
+    );
   }
 
   Future<void> _promptAutoAddPackagedProduct({
@@ -335,110 +199,21 @@ class _CalculatorTabState extends State<CalculatorTab> {
     String? existingName,
     Map<String, dynamic>? barcodeContext,
   }) async {
-    bool processing = false;
-    String? statusMsg;
-
     final savedFood = await showDialog<FoodItem>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setD) {
-          Future<void> scanLabel(ImageSource source) async {
-            setD(() {
-              processing = true;
-              statusMsg = 'Capturing nutrition label...';
-            });
-            try {
-              final picked = await _picker.pickImage(
-                source: source,
-                maxWidth: 1400,
-                imageQuality: 90,
-                requestFullMetadata: false,
-              );
-              if (picked == null) {
-                setD(() {
-                  processing = false;
-                  statusMsg = null;
-                });
-                return;
-              }
-              setD(() => statusMsg = 'Reading product & nutrition facts via Gemini 4 Hydrogen...');
-              final bytes = await picked.readAsBytes();
-              final mergedCtx = <String, dynamic>{
-                ...?barcodeContext,
-                if (existingName != null && existingName.isNotEmpty) 'product_name': existingName,
-              };
-              final registered = await widget.api.autoEnrichBarcodeWithGemini(
-                barcode: barcode,
-                context: mergedCtx,
-                labelImageBytes: bytes,
-              );
-              if (registered != null) {
-                if (ctx.mounted) Navigator.pop(ctx, registered);
-                return;
-              }
-              setD(() {
-                processing = false;
-                statusMsg = 'Could not read nutrition table. Make sure your Gemini AI Vision Key is verified and the Nutrition Facts label is clear.';
-              });
-            } catch (e) {
-              setD(() {
-                processing = false;
-                statusMsg = 'Failed: $e';
-              });
-            }
-          }
-
-          return AlertDialog(
-            title: Text(existingName ?? 'New Product ($barcode)'),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  existingName != null
-                      ? 'This item is missing nutrition numbers in the public database. Snap a quick photo of its Nutrition Facts label—NutriPulse will read all macros automatically and save it permanently.'
-                      : 'Barcode $barcode is not in our database yet! Snap the pack / Nutrition Facts label and NutriPulse will automatically add the full product & nutrition profile for everyone.',
-                  style: const TextStyle(fontSize: 12),
-                ),
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    if (!kIsWeb)
-                      FilledButton.icon(
-                        onPressed: processing ? null : () => scanLabel(ImageSource.camera),
-                        icon: const Icon(Icons.photo_camera, size: 18),
-                        label: const Text('Snap Nutrition Label'),
-                      ),
-                    FilledButton.tonalIcon(
-                      onPressed: processing ? null : () => scanLabel(ImageSource.gallery),
-                      icon: const Icon(Icons.photo_library_outlined, size: 18),
-                      label: const Text('From Photo'),
-                    ),
-                  ],
-                ),
-                if (processing) ...[
-                  const SizedBox(height: 10),
-                  const LinearProgressIndicator(minHeight: 2),
-                ],
-                if (statusMsg != null) ...[
-                  const SizedBox(height: 8),
-                  Text(statusMsg!, style: const TextStyle(fontSize: 12)),
-                ],
-              ],
-            ),
-            actions: [
-              TextButton(onPressed: processing ? null : () => Navigator.pop(ctx), child: const Text('Cancel')),
-            ],
-          );
-        },
+      barrierDismissible: false,
+      builder: (_) => _AddPackagedFoodDialog(
+        api: widget.api,
+        picker: _picker,
+        barcode: barcode,
+        existingName: existingName,
+        barcodeContext: barcodeContext,
       ),
     );
 
     if (savedFood != null && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Added ${savedFood.foodName} to database!')),
+        SnackBar(content: Text('Saved ${savedFood.foodName} — ready to log!')),
       );
       await _openCalculator(savedFood);
     }
@@ -1333,6 +1108,528 @@ class _CalculatorTabState extends State<CalculatorTab> {
           _runSearch(_searchCtrl.text);
         },
       ),
+    );
+  }
+}
+
+class _AddPackagedFoodDialog extends StatefulWidget {
+  final ApiClient api;
+  final ImagePicker picker;
+  final String barcode;
+  final String? existingName;
+  final Map<String, dynamic>? barcodeContext;
+
+  const _AddPackagedFoodDialog({
+    required this.api,
+    required this.picker,
+    required this.barcode,
+    this.existingName,
+    this.barcodeContext,
+  });
+
+  @override
+  State<_AddPackagedFoodDialog> createState() => _AddPackagedFoodDialogState();
+}
+
+class _AddPackagedFoodDialogState extends State<_AddPackagedFoodDialog> {
+  late final TextEditingController _nameCtrl;
+  late final TextEditingController _serveNameCtrl;
+  late final TextEditingController _serveWeightCtrl;
+  final _calCtrl = TextEditingController();
+  final _proCtrl = TextEditingController();
+  final _carbCtrl = TextEditingController();
+  final _fatCtrl = TextEditingController();
+  final _fibCtrl = TextEditingController();
+
+  Uint8List? _labelBytes;
+  late bool _perServing;
+  bool _saving = false;
+  String? _statusMsg;
+  bool _statusIsError = false;
+  late String _preName;
+
+  @override
+  void initState() {
+    super.initState();
+    _preName = widget.existingName?.trim().isNotEmpty == true
+        ? widget.existingName!.trim()
+        : (widget.barcodeContext?['product_name']?.toString().trim() ?? '');
+    final preServeName =
+        (widget.barcodeContext?['serving_name']?.toString().trim().isNotEmpty ?? false)
+            ? widget.barcodeContext!['serving_name'].toString().trim()
+            : 'serve';
+    final preServeGrams = (widget.barcodeContext?['serve_grams'] as num?)?.toDouble();
+
+    _nameCtrl = TextEditingController(text: _preName);
+    _serveNameCtrl = TextEditingController(text: preServeName);
+    _serveWeightCtrl = TextEditingController(
+      text: (preServeGrams != null && preServeGrams > 0)
+          ? (preServeGrams == preServeGrams.roundToDouble()
+              ? preServeGrams.toInt().toString()
+              : preServeGrams.toString())
+          : '100',
+    );
+    _perServing = preServeGrams != null && preServeGrams > 0 && preServeGrams != 100;
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _serveNameCtrl.dispose();
+    _serveWeightCtrl.dispose();
+    _calCtrl.dispose();
+    _proCtrl.dispose();
+    _carbCtrl.dispose();
+    _fatCtrl.dispose();
+    _fibCtrl.dispose();
+    super.dispose();
+  }
+
+  double? _parseNum(TextEditingController c) {
+    final raw = c.text.trim().replaceAll(',', '.');
+    if (raw.isEmpty) return null;
+    return double.tryParse(raw);
+  }
+
+  Future<void> _snapLabel(ImageSource source) async {
+    setState(() {
+      _statusMsg = null;
+      _statusIsError = false;
+    });
+    try {
+      final picked = await widget.picker.pickImage(
+        source: source,
+        maxWidth: 1600,
+        imageQuality: 90,
+        requestFullMetadata: false,
+      );
+      if (picked == null) return;
+      final bytes = await picked.readAsBytes();
+      if (!mounted) return;
+      setState(() {
+        _labelBytes = bytes;
+        _statusMsg = 'Label photo ready — read the values below and tap Save!';
+        _statusIsError = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _statusMsg = 'Could not open photo: $e';
+        _statusIsError = true;
+      });
+    }
+  }
+
+  Future<void> _submit() async {
+    final name = _nameCtrl.text.trim();
+    if (name.isEmpty) {
+      setState(() {
+        _statusMsg = 'Please enter the product name.';
+        _statusIsError = true;
+      });
+      return;
+    }
+    final cal = _parseNum(_calCtrl);
+    if (cal == null || cal < 0) {
+      setState(() {
+        _statusMsg = 'Please enter calories from the nutrition label.';
+        _statusIsError = true;
+      });
+      return;
+    }
+    final serveW = _parseNum(_serveWeightCtrl) ?? 100.0;
+    if (serveW <= 0) {
+      setState(() {
+        _statusMsg = 'Serving weight must be greater than 0g.';
+        _statusIsError = true;
+      });
+      return;
+    }
+
+    final scale = _perServing ? (100.0 / serveW) : 1.0;
+    final pro = (_parseNum(_proCtrl) ?? 0.0) * scale;
+    final carb = (_parseNum(_carbCtrl) ?? 0.0) * scale;
+    final fat = (_parseNum(_fatCtrl) ?? 0.0) * scale;
+    final fib = (_parseNum(_fibCtrl) ?? 0.0) * scale;
+    final cal100 = cal * scale;
+    final sName = _serveNameCtrl.text.trim().isEmpty ? 'serve' : _serveNameCtrl.text.trim();
+
+    setState(() {
+      _saving = true;
+      _statusMsg = 'Saving to NutriPulse database...';
+      _statusIsError = false;
+    });
+
+    try {
+      final registered = await widget.api.registerBarcodeFood(
+        barcode: widget.barcode,
+        foodName: name,
+        caloriesPer100g: cal100,
+        proteinPer100g: pro,
+        carbsPer100g: carb,
+        fatsPer100g: fat,
+        fibrePer100g: fib,
+        measureName: sName,
+        measureWeight: serveW,
+        imageUrl: widget.barcodeContext?['image_url']?.toString(),
+        source: 'user_contributed',
+      );
+      if (mounted) Navigator.pop(context, registered);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _statusMsg = 'Could not save right now: $e';
+        _statusIsError = true;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(
+        _preName.isNotEmpty ? 'Add Nutrition Facts' : 'New Packaged Food',
+      ),
+      content: SizedBox(
+        width: 420,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                _preName.isNotEmpty
+                    ? 'We spotted "$_preName" (${widget.barcode}), and it just needs nutrition facts. Snap the label so you can read the numbers here and save it for everyone!'
+                    : 'Looks like a brand-new item (${widget.barcode})! Snap the Nutrition Facts label, type the product name & numbers you see, and save it once for everyone.',
+                style: const TextStyle(fontSize: 12.5, height: 1.35),
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  if (!kIsWeb)
+                    FilledButton.icon(
+                      onPressed: _saving ? null : () => _snapLabel(ImageSource.camera),
+                      icon: const Icon(Icons.photo_camera, size: 18),
+                      label: Text(_labelBytes == null ? 'Snap Nutrition Label' : 'Retake Label'),
+                    ),
+                  FilledButton.tonalIcon(
+                    onPressed: _saving ? null : () => _snapLabel(ImageSource.gallery),
+                    icon: const Icon(Icons.photo_library_outlined, size: 18),
+                    label: const Text('From Photo'),
+                  ),
+                ],
+              ),
+              if (_labelBytes != null) ...[
+                const SizedBox(height: 10),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(10),
+                  child: Container(
+                    height: 170,
+                    color: Colors.black12,
+                    child: InteractiveViewer(
+                      minScale: 1,
+                      maxScale: 4,
+                      child: Image.memory(_labelBytes!, fit: BoxFit.contain),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  'Pinch/zoom the photo above while typing the values below.',
+                  style: TextStyle(fontSize: 11, color: Colors.grey),
+                ),
+              ],
+              const SizedBox(height: 12),
+              TextField(
+                controller: _nameCtrl,
+                enabled: !_saving,
+                textCapitalization: TextCapitalization.words,
+                decoration: const InputDecoration(
+                  labelText: 'Product Name *',
+                  hintText: 'e.g. True Elements Crunchy Muesli',
+                  isDense: true,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _serveNameCtrl,
+                      enabled: !_saving,
+                      decoration: const InputDecoration(
+                        labelText: 'Serving Unit',
+                        hintText: 'serve / pack',
+                        isDense: true,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: TextField(
+                      controller: _serveWeightCtrl,
+                      enabled: !_saving,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(
+                        labelText: 'Serving Weight (g)',
+                        isDense: true,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  const Text('Values are:', style: TextStyle(fontSize: 12)),
+                  ChoiceChip(
+                    label: const Text('Per 100g'),
+                    selected: !_perServing,
+                    onSelected: _saving ? null : (_) => setState(() => _perServing = false),
+                  ),
+                  ChoiceChip(
+                    label: const Text('Per Serving'),
+                    selected: _perServing,
+                    onSelected: _saving ? null : (_) => setState(() => _perServing = true),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _calCtrl,
+                      enabled: !_saving,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(
+                        labelText: 'Calories (kcal) *',
+                        isDense: true,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: TextField(
+                      controller: _proCtrl,
+                      enabled: !_saving,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(
+                        labelText: 'Protein (g)',
+                        isDense: true,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _carbCtrl,
+                      enabled: !_saving,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(
+                        labelText: 'Carbs (g)',
+                        isDense: true,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: TextField(
+                      controller: _fatCtrl,
+                      enabled: !_saving,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(
+                        labelText: 'Fats (g)',
+                        isDense: true,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _fibCtrl,
+                enabled: !_saving,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(
+                  labelText: 'Fibre (g, optional)',
+                  isDense: true,
+                ),
+              ),
+              if (_saving) ...[
+                const SizedBox(height: 10),
+                const LinearProgressIndicator(minHeight: 2),
+              ],
+              if (_statusMsg != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  _statusMsg!,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: _statusIsError ? Theme.of(context).colorScheme.error : null,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton.icon(
+          onPressed: _saving ? null : _submit,
+          icon: const Icon(Icons.check, size: 18),
+          label: const Text('Save & Log'),
+        ),
+      ],
+    );
+  }
+}
+
+class _BarcodeEntryDialog extends StatefulWidget {
+  final ImagePicker picker;
+
+  const _BarcodeEntryDialog({required this.picker});
+
+  @override
+  State<_BarcodeEntryDialog> createState() => _BarcodeEntryDialogState();
+}
+
+class _BarcodeEntryDialogState extends State<_BarcodeEntryDialog> {
+  final _codeCtrl = TextEditingController();
+  bool _scanning = false;
+  String? _scanStatus;
+  bool _scanError = false;
+
+  @override
+  void dispose() {
+    _codeCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _scanSource(ImageSource source) async {
+    setState(() {
+      _scanning = true;
+      _scanStatus = 'Opening ${source == ImageSource.camera ? "camera" : "gallery"}...';
+      _scanError = false;
+    });
+    try {
+      final picked = await widget.picker.pickImage(
+        source: source,
+        maxWidth: 1400,
+        imageQuality: 92,
+        requestFullMetadata: false,
+      );
+      if (picked == null) {
+        if (!mounted) return;
+        setState(() {
+          _scanning = false;
+          _scanStatus = null;
+        });
+        return;
+      }
+      if (!mounted) return;
+      setState(() => _scanStatus = 'Reading barcode...');
+      final bytes = await picked.readAsBytes();
+      final decoded = await BarcodeImageReader.decodeFromBytes(bytes);
+      if (decoded != null && decoded.isNotEmpty) {
+        _codeCtrl.text = decoded;
+        if (mounted) Navigator.pop(context, decoded);
+        return;
+      }
+      if (!mounted) return;
+      setState(() {
+        _scanning = false;
+        _scanError = true;
+        _scanStatus =
+            'Couldn’t catch the bars clearly — hold steady over the barcode in good light, or type the digits below.';
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _scanning = false;
+        _scanError = true;
+        _scanStatus = 'Scan failed: $e';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Packaged Food Barcode'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text(
+              'Scan the EAN/UPC barcode directly with your camera or a photo, or type the digits below.',
+              style: TextStyle(fontSize: 12),
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                if (!kIsWeb)
+                  FilledButton.icon(
+                    onPressed: _scanning ? null : () => _scanSource(ImageSource.camera),
+                    icon: const Icon(Icons.qr_code_scanner, size: 18),
+                    label: const Text('Scan Barcode'),
+                  ),
+                FilledButton.tonalIcon(
+                  onPressed: _scanning ? null : () => _scanSource(ImageSource.gallery),
+                  icon: const Icon(Icons.photo_library_outlined, size: 18),
+                  label: const Text('From Photo'),
+                ),
+              ],
+            ),
+            if (_scanning) ...[
+              const SizedBox(height: 10),
+              const LinearProgressIndicator(minHeight: 2),
+            ],
+            if (_scanStatus != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _scanStatus!,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: _scanError ? Theme.of(context).colorScheme.error : Theme.of(context).colorScheme.primary,
+                ),
+              ),
+            ],
+            const SizedBox(height: 12),
+            TextField(
+              controller: _codeCtrl,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: 'Or enter EAN / UPC barcode digits',
+                hintText: 'e.g. 8901058851755 or 3017620422003',
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: _scanning ? null : () => Navigator.pop(context), child: const Text('Cancel')),
+        FilledButton(
+          onPressed: _scanning ? null : () => Navigator.pop(context, _codeCtrl.text.trim()),
+          child: const Text('Lookup'),
+        ),
+      ],
     );
   }
 }
