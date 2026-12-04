@@ -570,3 +570,107 @@ test('firestoreSync persists mutations and hydrates fresh SQLite database', asyn
   assert.equal(await fsWriter.deleteDoc('water_logs', '5_2026-12-03'), true);
   assert.equal(store.get('test_water_logs').size, 0);
 });
+
+test('nutrition label OCR parser extracts FSSAI two-column & US single-column labels', () => {
+  const { parseNutritionLabelText } = require('../src/services/nutritionLabelOcr');
+
+  const fssai = parseNutritionLabelText(`
+    NUTRITION INFORMATION
+    Serving Size: 1 bowl (30g)
+    Nutrient            Per 100g    Per Serve    %RDA
+    Energy (kcal)       420         126          6.3%
+    Protein (g)         12.5        3.8          7%
+    Carbohydrate (g)    65.0        19.5
+    Total Sugars (g)    14.2        4.3          8%
+    Dietary Fibre (g)   8.4         2.5
+    Total Fat (g)       11.0        3.3          5%
+    Saturated Fat (g)   2.1         0.6          3%
+    Sodium (mg)         180         54           2%
+  `);
+  assert.equal(fssai.basis, 'per_100g');
+  assert.equal(fssai.serve_grams, 30);
+  assert.equal(fssai.calories, 420);
+  assert.equal(fssai.protein, 12.5);
+  assert.equal(fssai.carbs, 65);
+  assert.equal(fssai.fats, 11);
+  assert.equal(fssai.saturated_fats, 2.1);
+  assert.equal(fssai.fibre, 8.4);
+  assert.equal(fssai.sugar, 14.2);
+  assert.equal(fssai.sodium, 180);
+
+  const us = parseNutritionLabelText(`
+    Nutrition Facts
+    Serving size 1 bar (40g)
+    Amount per serving
+    Calories 180
+    Total Fat 7g
+    Saturated Fat 2g
+    Total Carbohydrate 22g
+    Dietary Fiber 4g
+    Total Sugars 6g
+    Protein 10g
+  `);
+  assert.equal(us.basis, 'per_serving');
+  assert.equal(us.serve_grams, 40);
+  assert.equal(us.serving_name, 'bar');
+  assert.equal(us.calories, 180);
+  assert.equal(us.fats, 7);
+  assert.equal(us.saturated_fats, 2);
+  assert.equal(us.carbs, 22);
+  assert.equal(us.fibre, 4);
+  assert.equal(us.sugar, 6);
+  assert.equal(us.protein, 10);
+});
+
+test('POST /api/v1/foods/barcode/ocr-label decodes PNG image bytes with Tesseract OCR (no AI)', async () => {
+  const zlib = require('zlib');
+
+  // Validation check
+  const badRes = await req('POST', '/api/v1/foods/barcode/ocr-label', {}, accessToken);
+  assert.equal(badRes.status, 400);
+
+  // Build a valid 160x48 grayscale PNG bitmap and verify endpoint runs Tesseract cleanly
+  const w = 160;
+  const h = 48;
+  const raw = Buffer.alloc((w + 1) * h, 255);
+  for (let y = 0; y < h; y++) raw[y * (w + 1)] = 0;
+  const crcTable = new Uint32Array(256).map((_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    return c >>> 0;
+  });
+  const crc32 = (buf) => {
+    let c = 0xffffffff;
+    for (const b of buf) c = crcTable[(c ^ b) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length, 0);
+    const t = Buffer.from(type, 'ascii');
+    const crcBuf = Buffer.alloc(4);
+    crcBuf.writeUInt32BE(crc32(Buffer.concat([t, data])), 0);
+    return Buffer.concat([len, t, data, crcBuf]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0);
+  ihdr.writeUInt32BE(h, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 0; // grayscale
+  const png = Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk('IHDR', ihdr),
+    chunk('IDAT', zlib.deflateSync(raw)),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+
+  const okRes = await req(
+    'POST',
+    '/api/v1/foods/barcode/ocr-label',
+    { image_base64: png.toString('base64') },
+    accessToken
+  );
+  assert.equal(okRes.status, 200);
+  assert.ok(okRes.data.nutrition && typeof okRes.data.nutrition === 'object');
+  assert.ok(typeof okRes.data.nutrition.matched_fields === 'number');
+});

@@ -590,4 +590,43 @@ void main() {
     expect(registeredBody!['protein_per_100g'], 12.0);
     expect(find.byType(FoodCalculatorSheet), findsOneWidget);
   });
+
+  test('ApiClient.ocrNutritionLabel posts base64 image without calling Gemini', () async {
+    String? postedPath;
+    Map<String, dynamic>? postedBody;
+    var geminiCalled = false;
+
+    final api = ApiClient(
+      client: MockClient((req) async {
+        if (req.url.host.contains('googleapis.com')) geminiCalled = true;
+        postedPath = req.url.path;
+        postedBody = jsonDecode(req.body) as Map<String, dynamic>;
+        return http.Response(
+          jsonEncode({
+            'nutrition': {
+              'basis': 'per_serving',
+              'serve_grams': 30,
+              'serving_name': 'bar',
+              'calories': 140,
+              'protein': 8.5,
+              'carbs': 15.0,
+              'fats': 5.0,
+              'fibre': 3.0,
+              'sugar': 4.0,
+              'matched_fields': 6,
+            },
+          }),
+          200,
+        );
+      }),
+    );
+
+    final result = await api.ocrNutritionLabel(Uint8List.fromList([137, 80, 78, 71]));
+    expect(geminiCalled, isFalse);
+    expect(postedPath, '/api/v1/foods/barcode/ocr-label');
+    expect(postedBody?['image_base64'], base64Encode([137, 80, 78, 71]));
+    expect(result['calories'], 140);
+    expect(result['protein'], 8.5);
+    expect(result['basis'], 'per_serving');
+  });
 }

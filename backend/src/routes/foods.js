@@ -9,6 +9,7 @@ const {
   resolveMicrosPer100g,
   round2,
 } = require('../services/nutrition');
+const { recognizeImageBuffer } = require('../services/nutritionLabelOcr');
 
 const router = express.Router();
 
@@ -916,6 +917,24 @@ router.post('/barcode/register', requireAuth, async (req, res) => {
     return res.status(201).json({ food: formatGlobalFood(saved) });
   } catch (err) {
     return res.status(500).json({ error: err.message });
+  }
+});
+
+router.post('/barcode/ocr-label', requireAuth, async (req, res) => {
+  try {
+    const raw = String(req.body?.image_base64 || '').trim();
+    if (!raw) {
+      return res.status(400).json({ error: 'image_base64 is required' });
+    }
+    const cleanB64 = raw.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, '');
+    const buffer = Buffer.from(cleanB64, 'base64');
+    if (!buffer.length || buffer.length > 10 * 1024 * 1024) {
+      return res.status(400).json({ error: 'Invalid label image size' });
+    }
+    const nutrition = await recognizeImageBuffer(buffer);
+    return res.json({ nutrition });
+  } catch (err) {
+    return res.status(500).json({ error: `OCR failed: ${err.message}` });
   }
 });
 

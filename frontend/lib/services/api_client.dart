@@ -384,6 +384,17 @@ class ApiClient {
     return FoodItem.fromJson(data['food'] as Map<String, dynamic>);
   }
 
+  /// Runs lightweight server-side Tesseract OCR (no AI/LLM) on a nutrition label photo
+  /// and returns parsed macros & serving info to auto-fill the add-product form.
+  Future<Map<String, dynamic>> ocrNutritionLabel(Uint8List imageBytes) async {
+    final data = await _request(
+      'POST',
+      '/api/v1/foods/barcode/ocr-label',
+      body: {'image_base64': base64Encode(imageBytes)},
+    );
+    return (data['nutrition'] as Map<String, dynamic>?) ?? <String, dynamic>{};
+  }
+
   /// Automatically reads nutrition facts (from a label photo, Open Food Facts nutrition image URL,
   /// or product title/ingredients) via Gemini 4 Hydrogen and saves it permanently to our shared DB.
   Future<FoodItem?> autoEnrichBarcodeWithGemini({

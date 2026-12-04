@@ -1140,10 +1140,14 @@ class _AddPackagedFoodDialogState extends State<_AddPackagedFoodDialog> {
   final _carbCtrl = TextEditingController();
   final _fatCtrl = TextEditingController();
   final _fibCtrl = TextEditingController();
+  final _sugarCtrl = TextEditingController();
 
   Uint8List? _labelBytes;
   late bool _perServing;
   bool _saving = false;
+  bool _readingOcr = false;
+  double? _ocrSaturatedFats;
+  double? _ocrSodium;
   String? _statusMsg;
   bool _statusIsError = false;
   late String _preName;
@@ -1164,13 +1168,13 @@ class _AddPackagedFoodDialogState extends State<_AddPackagedFoodDialog> {
     _serveNameCtrl = TextEditingController(text: preServeName);
     _serveWeightCtrl = TextEditingController(
       text: (preServeGrams != null && preServeGrams > 0)
-          ? (preServeGrams == preServeGrams.roundToDouble()
-              ? preServeGrams.toInt().toString()
-              : preServeGrams.toString())
+          ? _fmtNum(preServeGrams)
           : '100',
     );
     _perServing = preServeGrams != null && preServeGrams > 0 && preServeGrams != 100;
   }
+
+  String _fmtNum(double v) => v == v.roundToDouble() ? v.toInt().toString() : v.toString();
 
   @override
   void dispose() {
@@ -1182,6 +1186,7 @@ class _AddPackagedFoodDialogState extends State<_AddPackagedFoodDialog> {
     _carbCtrl.dispose();
     _fatCtrl.dispose();
     _fibCtrl.dispose();
+    _sugarCtrl.dispose();
     super.dispose();
   }
 
@@ -1199,8 +1204,8 @@ class _AddPackagedFoodDialogState extends State<_AddPackagedFoodDialog> {
     try {
       final picked = await widget.picker.pickImage(
         source: source,
-        maxWidth: 1600,
-        imageQuality: 90,
+        maxWidth: 1200,
+        imageQuality: 85,
         requestFullMetadata: false,
       );
       if (picked == null) return;
@@ -1208,12 +1213,69 @@ class _AddPackagedFoodDialogState extends State<_AddPackagedFoodDialog> {
       if (!mounted) return;
       setState(() {
         _labelBytes = bytes;
-        _statusMsg = 'Label photo ready — read the values below and tap Save!';
+        _readingOcr = true;
+        _statusMsg = 'Reading nutrition facts from your photo...';
         _statusIsError = false;
+      });
+
+      int filledCount = 0;
+      try {
+        final ocr = await widget.api.ocrNutritionLabel(bytes);
+        if (!mounted) return;
+
+        bool setField(TextEditingController ctrl, dynamic rawVal) {
+          final numVal = (rawVal as num?)?.toDouble();
+          if (numVal == null || numVal < 0) return false;
+          ctrl.text = _fmtNum(numVal);
+          return true;
+        }
+
+        if (setField(_calCtrl, ocr['calories'])) filledCount++;
+        if (setField(_proCtrl, ocr['protein'])) filledCount++;
+        if (setField(_carbCtrl, ocr['carbs'])) filledCount++;
+        if (setField(_fatCtrl, ocr['fats'])) filledCount++;
+        if (setField(_fibCtrl, ocr['fibre'])) filledCount++;
+        if (setField(_sugarCtrl, ocr['sugar'])) filledCount++;
+
+        final serveG = (ocr['serve_grams'] as num?)?.toDouble();
+        if (serveG != null && serveG > 0) {
+          _serveWeightCtrl.text = _fmtNum(serveG);
+        }
+        final sName = ocr['serving_name']?.toString().trim() ?? '';
+        if (sName.isNotEmpty) {
+          _serveNameCtrl.text = sName;
+        }
+        final basis = ocr['basis']?.toString();
+        if (basis == 'per_serving') {
+          _perServing = true;
+        } else if (basis == 'per_100g') {
+          _perServing = false;
+        }
+        _ocrSaturatedFats = (ocr['saturated_fats'] as num?)?.toDouble();
+        _ocrSodium = (ocr['sodium'] as num?)?.toDouble();
+      } catch (_) {
+        // Silent fallback: photo is shown right above so user can still fill manually
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _readingOcr = false;
+        _statusIsError = false;
+        if (filledCount >= 2) {
+          _statusMsg =
+              'Auto-filled $filledCount values from your photo! Review them, enter Product Name, and tap Save.';
+        } else if (filledCount == 1) {
+          _statusMsg =
+              'Found 1 value from your photo — please fill in the remaining numbers & Product Name.';
+        } else {
+          _statusMsg =
+              'Photo attached! Couldn’t read the numbers clearly — please type what you see above.';
+        }
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
+        _readingOcr = false;
         _statusMsg = 'Could not open photo: $e';
         _statusIsError = true;
       });
@@ -1251,6 +1313,7 @@ class _AddPackagedFoodDialogState extends State<_AddPackagedFoodDialog> {
     final carb = (_parseNum(_carbCtrl) ?? 0.0) * scale;
     final fat = (_parseNum(_fatCtrl) ?? 0.0) * scale;
     final fib = (_parseNum(_fibCtrl) ?? 0.0) * scale;
+    final sugarVal = _parseNum(_sugarCtrl);
     final cal100 = cal * scale;
     final sName = _serveNameCtrl.text.trim().isEmpty ? 'serve' : _serveNameCtrl.text.trim();
 
@@ -1269,6 +1332,9 @@ class _AddPackagedFoodDialogState extends State<_AddPackagedFoodDialog> {
         carbsPer100g: carb,
         fatsPer100g: fat,
         fibrePer100g: fib,
+        sugar: sugarVal != null ? sugarVal * scale : null,
+        saturatedFats: _ocrSaturatedFats != null ? _ocrSaturatedFats! * scale : null,
+        sodium: _ocrSodium != null ? _ocrSodium! * scale : null,
         measureName: sName,
         measureWeight: serveW,
         imageUrl: widget.barcodeContext?['image_url']?.toString(),
@@ -1287,6 +1353,7 @@ class _AddPackagedFoodDialogState extends State<_AddPackagedFoodDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final busy = _saving || _readingOcr;
     return AlertDialog(
       title: Text(
         _preName.isNotEmpty ? 'Add Nutrition Facts' : 'New Packaged Food',
@@ -1300,8 +1367,8 @@ class _AddPackagedFoodDialogState extends State<_AddPackagedFoodDialog> {
             children: [
               Text(
                 _preName.isNotEmpty
-                    ? 'We spotted "$_preName" (${widget.barcode}), and it just needs nutrition facts. Snap the label so you can read the numbers here and save it for everyone!'
-                    : 'Looks like a brand-new item (${widget.barcode})! Snap the Nutrition Facts label, type the product name & numbers you see, and save it once for everyone.',
+                    ? 'We spotted "$_preName" (${widget.barcode}). Snap the Nutrition Facts label to auto-fill the numbers, review anything missing, and save it for everyone!'
+                    : 'Looks like a brand-new item (${widget.barcode})! Snap the Nutrition Facts label — we’ll auto-fill the numbers it reads so you can review, enter the name, and save it for everyone.',
                 style: const TextStyle(fontSize: 12.5, height: 1.35),
               ),
               const SizedBox(height: 12),
@@ -1311,12 +1378,12 @@ class _AddPackagedFoodDialogState extends State<_AddPackagedFoodDialog> {
                 children: [
                   if (!kIsWeb)
                     FilledButton.icon(
-                      onPressed: _saving ? null : () => _snapLabel(ImageSource.camera),
+                      onPressed: busy ? null : () => _snapLabel(ImageSource.camera),
                       icon: const Icon(Icons.photo_camera, size: 18),
                       label: Text(_labelBytes == null ? 'Snap Nutrition Label' : 'Retake Label'),
                     ),
                   FilledButton.tonalIcon(
-                    onPressed: _saving ? null : () => _snapLabel(ImageSource.gallery),
+                    onPressed: busy ? null : () => _snapLabel(ImageSource.gallery),
                     icon: const Icon(Icons.photo_library_outlined, size: 18),
                     label: const Text('From Photo'),
                   ),
@@ -1338,14 +1405,30 @@ class _AddPackagedFoodDialogState extends State<_AddPackagedFoodDialog> {
                 ),
                 const SizedBox(height: 4),
                 const Text(
-                  'Pinch/zoom the photo above while typing the values below.',
+                  'Pinch/zoom the photo above to double-check auto-filled values.',
                   style: TextStyle(fontSize: 11, color: Colors.grey),
+                ),
+              ],
+              if (_readingOcr || _saving) ...[
+                const SizedBox(height: 10),
+                const LinearProgressIndicator(minHeight: 2),
+              ],
+              if (_statusMsg != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  _statusMsg!,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: _statusIsError
+                        ? Theme.of(context).colorScheme.error
+                        : Theme.of(context).colorScheme.primary,
+                  ),
                 ),
               ],
               const SizedBox(height: 12),
               TextField(
                 controller: _nameCtrl,
-                enabled: !_saving,
+                enabled: !busy,
                 textCapitalization: TextCapitalization.words,
                 decoration: const InputDecoration(
                   labelText: 'Product Name *',
@@ -1359,7 +1442,7 @@ class _AddPackagedFoodDialogState extends State<_AddPackagedFoodDialog> {
                   Expanded(
                     child: TextField(
                       controller: _serveNameCtrl,
-                      enabled: !_saving,
+                      enabled: !busy,
                       decoration: const InputDecoration(
                         labelText: 'Serving Unit',
                         hintText: 'serve / pack',
@@ -1371,7 +1454,7 @@ class _AddPackagedFoodDialogState extends State<_AddPackagedFoodDialog> {
                   Expanded(
                     child: TextField(
                       controller: _serveWeightCtrl,
-                      enabled: !_saving,
+                      enabled: !busy,
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
                       decoration: const InputDecoration(
                         labelText: 'Serving Weight (g)',
@@ -1390,12 +1473,12 @@ class _AddPackagedFoodDialogState extends State<_AddPackagedFoodDialog> {
                   ChoiceChip(
                     label: const Text('Per 100g'),
                     selected: !_perServing,
-                    onSelected: _saving ? null : (_) => setState(() => _perServing = false),
+                    onSelected: busy ? null : (_) => setState(() => _perServing = false),
                   ),
                   ChoiceChip(
                     label: const Text('Per Serving'),
                     selected: _perServing,
-                    onSelected: _saving ? null : (_) => setState(() => _perServing = true),
+                    onSelected: busy ? null : (_) => setState(() => _perServing = true),
                   ),
                 ],
               ),
@@ -1405,7 +1488,7 @@ class _AddPackagedFoodDialogState extends State<_AddPackagedFoodDialog> {
                   Expanded(
                     child: TextField(
                       controller: _calCtrl,
-                      enabled: !_saving,
+                      enabled: !busy,
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
                       decoration: const InputDecoration(
                         labelText: 'Calories (kcal) *',
@@ -1417,7 +1500,7 @@ class _AddPackagedFoodDialogState extends State<_AddPackagedFoodDialog> {
                   Expanded(
                     child: TextField(
                       controller: _proCtrl,
-                      enabled: !_saving,
+                      enabled: !busy,
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
                       decoration: const InputDecoration(
                         labelText: 'Protein (g)',
@@ -1433,7 +1516,7 @@ class _AddPackagedFoodDialogState extends State<_AddPackagedFoodDialog> {
                   Expanded(
                     child: TextField(
                       controller: _carbCtrl,
-                      enabled: !_saving,
+                      enabled: !busy,
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
                       decoration: const InputDecoration(
                         labelText: 'Carbs (g)',
@@ -1445,7 +1528,7 @@ class _AddPackagedFoodDialogState extends State<_AddPackagedFoodDialog> {
                   Expanded(
                     child: TextField(
                       controller: _fatCtrl,
-                      enabled: !_saving,
+                      enabled: !busy,
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
                       decoration: const InputDecoration(
                         labelText: 'Fats (g)',
@@ -1456,40 +1539,44 @@ class _AddPackagedFoodDialogState extends State<_AddPackagedFoodDialog> {
                 ],
               ),
               const SizedBox(height: 8),
-              TextField(
-                controller: _fibCtrl,
-                enabled: !_saving,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(
-                  labelText: 'Fibre (g, optional)',
-                  isDense: true,
-                ),
-              ),
-              if (_saving) ...[
-                const SizedBox(height: 10),
-                const LinearProgressIndicator(minHeight: 2),
-              ],
-              if (_statusMsg != null) ...[
-                const SizedBox(height: 8),
-                Text(
-                  _statusMsg!,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: _statusIsError ? Theme.of(context).colorScheme.error : null,
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _fibCtrl,
+                      enabled: !busy,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(
+                        labelText: 'Fibre (g, optional)',
+                        isDense: true,
+                      ),
+                    ),
                   ),
-                ),
-              ],
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: TextField(
+                      controller: _sugarCtrl,
+                      enabled: !busy,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(
+                        labelText: 'Sugar (g, optional)',
+                        isDense: true,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ],
           ),
         ),
       ),
       actions: [
         TextButton(
-          onPressed: _saving ? null : () => Navigator.pop(context),
+          onPressed: busy ? null : () => Navigator.pop(context),
           child: const Text('Cancel'),
         ),
         FilledButton.icon(
-          onPressed: _saving ? null : _submit,
+          onPressed: busy ? null : _submit,
           icon: const Icon(Icons.check, size: 18),
           label: const Text('Save & Log'),
         ),
