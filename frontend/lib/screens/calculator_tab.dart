@@ -996,7 +996,7 @@ class _CalculatorTabState extends State<CalculatorTab> {
                 onPressed: () => _openRequestFoodDialog(
                   initialFoodName: _searchCtrl.text.trim(),
                 ),
-                icon: const Icon(Icons.email_outlined, size: 18),
+                icon: const Icon(Icons.add_circle_outline, size: 18),
                 label: const Text('Request Food via Email'),
               ),
             ],
@@ -1314,7 +1314,7 @@ class _RequestMissingFoodDialogState extends State<_RequestMissingFoodDialog> {
         ),
         FilledButton.icon(
           onPressed: _sending ? null : _submit,
-          icon: const Icon(Icons.email_outlined, size: 18),
+          icon: const Icon(Icons.arrow_forward, size: 18),
           label: const Text('Send Request'),
         ),
       ],
