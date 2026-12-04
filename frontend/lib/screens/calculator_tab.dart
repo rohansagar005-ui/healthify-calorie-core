@@ -1314,7 +1314,7 @@ class _RequestMissingFoodDialogState extends State<_RequestMissingFoodDialog> {
         ),
         FilledButton.icon(
           onPressed: _sending ? null : _submit,
-          icon: const Icon(Icons.send_rounded, size: 18),
+          icon: const Icon(Icons.email_outlined, size: 18),
           label: const Text('Send Request'),
         ),
       ],
