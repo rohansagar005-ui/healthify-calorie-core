@@ -5,6 +5,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import '../models/models.dart';
 import '../services/api_client.dart';
+import '../services/barcode_image_reader.dart';
 import '../services/ml_food_labeler.dart';
 import '../widgets/calorie_widgets.dart';
 
@@ -147,22 +148,126 @@ class _CalculatorTabState extends State<CalculatorTab> {
 
   Future<void> _openBarcodeLookup() async {
     final codeCtrl = TextEditingController();
+    bool scanning = false;
+    String? scanStatus;
+    bool scanError = false;
+
     final code = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Packaged Food Barcode'),
-        content: TextField(
-          controller: codeCtrl,
-          keyboardType: TextInputType.number,
-          decoration: const InputDecoration(
-            labelText: 'Enter EAN / UPC barcode digits',
-            hintText: 'e.g. 8901058851755 or 3017620422003',
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, codeCtrl.text.trim()), child: const Text('Lookup')),
-        ],
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) {
+          Future<void> scanSource(ImageSource source) async {
+            setD(() {
+              scanning = true;
+              scanStatus = 'Opening ${source == ImageSource.camera ? "camera" : "gallery"}...';
+              scanError = false;
+            });
+            try {
+              final picked = await _picker.pickImage(
+                source: source,
+                maxWidth: 1400,
+                imageQuality: 92,
+                requestFullMetadata: false,
+              );
+              if (picked == null) {
+                setD(() {
+                  scanning = false;
+                  scanStatus = null;
+                });
+                return;
+              }
+              setD(() => scanStatus = 'Reading barcode...');
+              final bytes = await picked.readAsBytes();
+              var decoded = await BarcodeImageReader.decodeFromBytes(bytes);
+              if (decoded == null || decoded.isEmpty) {
+                setD(() => scanStatus = 'Trying Gemini barcode reader...');
+                decoded = await widget.api.readBarcodeDigitsWithGemini(base64Encode(bytes));
+              }
+              if (decoded != null && decoded.isNotEmpty) {
+                codeCtrl.text = decoded;
+                if (ctx.mounted) {
+                  Navigator.pop(ctx, decoded);
+                }
+                return;
+              }
+              setD(() {
+                scanning = false;
+                scanError = true;
+                scanStatus = 'Could not read bars clearly. Hold camera closer/steady on the barcode or type digits below.';
+              });
+            } catch (e) {
+              setD(() {
+                scanning = false;
+                scanError = true;
+                scanStatus = 'Scan failed: $e';
+              });
+            }
+          }
+
+          return AlertDialog(
+            title: const Text('Packaged Food Barcode'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
+                    'Scan the EAN/UPC barcode directly with your camera or a photo, or type the digits below.',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      if (!kIsWeb)
+                        FilledButton.icon(
+                          onPressed: scanning ? null : () => scanSource(ImageSource.camera),
+                          icon: const Icon(Icons.qr_code_scanner, size: 18),
+                          label: const Text('Scan Barcode'),
+                        ),
+                      FilledButton.tonalIcon(
+                        onPressed: scanning ? null : () => scanSource(ImageSource.gallery),
+                        icon: const Icon(Icons.photo_library_outlined, size: 18),
+                        label: const Text('From Photo'),
+                      ),
+                    ],
+                  ),
+                  if (scanning) ...[
+                    const SizedBox(height: 10),
+                    const LinearProgressIndicator(minHeight: 2),
+                  ],
+                  if (scanStatus != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      scanStatus!,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: scanError ? Theme.of(ctx).colorScheme.error : Theme.of(ctx).colorScheme.primary,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: codeCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Or enter EAN / UPC barcode digits',
+                      hintText: 'e.g. 8901058851755 or 3017620422003',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: scanning ? null : () => Navigator.pop(ctx), child: const Text('Cancel')),
+              FilledButton(
+                onPressed: scanning ? null : () => Navigator.pop(ctx, codeCtrl.text.trim()),
+                child: const Text('Lookup'),
+              ),
+            ],
+          );
+        },
       ),
     );
     codeCtrl.dispose();

@@ -321,6 +321,66 @@ class ApiClient {
     return FoodItem.fromJson(data['food'] as Map<String, dynamic>);
   }
 
+  /// Uses the user's saved Gemini Vision key (if configured) as fallback
+  /// to read EAN/UPC digits from a curved or blurry packaged barcode photo.
+  Future<String?> readBarcodeDigitsWithGemini(String imageBase64, {String mimeType = 'image/jpeg'}) async {
+    if (_explicitHttpClient) return null;
+    final apiKey = await getGeminiKey();
+    if (apiKey == null || apiKey.trim().isEmpty) return null;
+    final preferred = await getGeminiModel();
+    final discovered = await _discoverGeminiModelsDirect(apiKey.trim());
+    final candidates = <String>[
+      if (preferred != null && preferred.trim().isNotEmpty) preferred.trim(),
+      'gemini-4-hydrogen',
+      ...discovered,
+      'gemini-3.8-flash',
+      'gemini-3.5-flash',
+      'gemini-3-flash-preview',
+      'gemini-flash-latest',
+      'gemini-2.5-flash',
+    ];
+    final cleanB64 = imageBase64.replaceFirst(RegExp(r'^data:[^;]+;base64,', caseSensitive: false), '').trim();
+    const prompt = 'Read ONLY the numeric EAN-13 / UPC-A / EAN-8 barcode digits shown in this photo. '
+        'Reply strictly in JSON: {"barcode":"8901058851755"} or {"barcode":""} if unreadable.';
+    final tried = <String>{};
+    for (final model in candidates) {
+      if (model.isEmpty || !tried.add(model)) continue;
+      try {
+        final uri = Uri.parse(
+          'https://generativelanguage.googleapis.com/v1beta/models/${Uri.encodeComponent(model)}:generateContent?key=${Uri.encodeQueryComponent(apiKey.trim())}',
+        );
+        final resp = await _http
+            .post(
+              uri,
+              headers: {'Content-Type': 'application/json'},
+              body: jsonEncode({
+                'contents': [
+                  {
+                    'parts': [
+                      {'text': prompt},
+                      {
+                        'inlineData': {'mimeType': mimeType, 'data': cleanB64},
+                      },
+                    ],
+                  }
+                ],
+                'generationConfig': {'responseMimeType': 'application/json'},
+              }),
+            )
+            .timeout(const Duration(seconds: 12));
+        if (resp.statusCode != 200) continue;
+        final body = jsonDecode(resp.body) as Map<String, dynamic>;
+        final rawText = ((body['candidates'] as List?)?.firstOrNull?['content']?['parts'] as List?)
+            ?.firstOrNull?['text']
+            ?.toString();
+        if (rawText == null) continue;
+        final match = RegExp(r'\d{8,14}').firstMatch(rawText);
+        if (match != null) return match.group(0);
+      } catch (_) {}
+    }
+    return null;
+  }
+
   Future<String?> getGeminiKey() async {
     final prefs = await SharedPreferences.getInstance();
     return prefs.getString('user_gemini_api_key');

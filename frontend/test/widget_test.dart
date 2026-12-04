@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -9,6 +10,7 @@ import 'package:healthify_calorie_app/models/models.dart';
 import 'package:healthify_calorie_app/screens/home_screen.dart';
 import 'package:healthify_calorie_app/screens/onboarding_screen.dart';
 import 'package:healthify_calorie_app/services/api_client.dart';
+import 'package:healthify_calorie_app/services/barcode_image_reader.dart';
 import 'package:healthify_calorie_app/theme/app_theme.dart';
 import 'package:healthify_calorie_app/widgets/calorie_widgets.dart';
 
@@ -290,6 +292,12 @@ void main() {
     final longFoodWidget = tester.widget<Text>(longFoodFinder);
     expect(longFoodWidget.maxLines, isNull);
     expect(find.text('Snap Photo'), findsOneWidget);
+    await tester.tap(find.byTooltip('Barcode Lookup'));
+    await tester.pumpAndSettle();
+    expect(find.text('Packaged Food Barcode'), findsOneWidget);
+    expect(find.text('From Photo'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Snap Photo'));
     await tester.pumpAndSettle();
     expect(find.text('Detect Item'), findsOneWidget);
@@ -384,5 +392,92 @@ void main() {
     await tester.tap(find.textContaining('Start My Plan'));
     await tester.pumpAndSettle();
     expect(completed, isTrue);
+  });
+
+  test('BarcodeImageReader decodes EAN-13 (upright, reversed, rotated) and EAN-8 bitmaps', () {
+    const lBits = [
+      '0001101', '0011001', '0010011', '0111101', '0100011',
+      '0110001', '0101111', '0111011', '0110111', '0001011',
+    ];
+    const gBits = [
+      '0100111', '0110011', '0011011', '0100001', '0011101',
+      '0111001', '0000101', '0010001', '0001001', '0010111',
+    ];
+    const rBits = [
+      '1110010', '1100110', '1101100', '1000010', '1011100',
+      '1001110', '1010000', '1000100', '1001000', '1110100',
+    ];
+    const parities = [
+      'LLLLLL', 'LLGLGG', 'LLGGLG', 'LLGGGL', 'LGLLGG',
+      'LGGLLG', 'LGGGLL', 'LGLGLG', 'LGLGGL', 'LGGLGL',
+    ];
+
+    String encodeEan13(String code) {
+      final first = int.parse(code[0]);
+      final par = parities[first];
+      final sb = StringBuffer('00000000000101');
+      for (var i = 0; i < 6; i++) {
+        final d = int.parse(code[i + 1]);
+        sb.write(par[i] == 'G' ? gBits[d] : lBits[d]);
+      }
+      sb.write('01010');
+      for (var i = 0; i < 6; i++) {
+        final d = int.parse(code[i + 7]);
+        sb.write(rBits[d]);
+      }
+      sb.write('10100000000000');
+      return sb.toString();
+    }
+
+    String encodeEan8(String code) {
+      final sb = StringBuffer('000000000101');
+      for (var i = 0; i < 4; i++) {
+        sb.write(lBits[int.parse(code[i])]);
+      }
+      sb.write('01010');
+      for (var i = 4; i < 8; i++) {
+        sb.write(rBits[int.parse(code[i])]);
+      }
+      sb.write('101000000000');
+      return sb.toString();
+    }
+
+    Uint8List renderBits(String bits, {int scale = 3, int height = 60, bool reverse = false, bool vertical = false}) {
+      final seq = reverse ? bits.split('').reversed.join() : bits;
+      final bw = seq.length * scale;
+      final w = vertical ? height : bw;
+      final h = vertical ? bw : height;
+      final rgba = Uint8List(w * h * 4);
+      for (var y = 0; y < h; y++) {
+        for (var x = 0; x < w; x++) {
+          final bitIdx = (vertical ? y : x) ~/ scale;
+          final dark = seq[bitIdx] == '1';
+          final val = dark ? 18 : 242;
+          final p = (y * w + x) * 4;
+          rgba[p] = val;
+          rgba[p + 1] = val;
+          rgba[p + 2] = val;
+          rgba[p + 3] = 255;
+        }
+      }
+      return rgba;
+    }
+
+    final maggiBits = encodeEan13('8901058851755');
+    expect(BarcodeImageReader.decodeFromRgba(renderBits(maggiBits), maggiBits.length * 3, 60), '8901058851755');
+    expect(
+      BarcodeImageReader.decodeFromRgba(renderBits(maggiBits, reverse: true), maggiBits.length * 3, 60),
+      '8901058851755',
+    );
+    expect(
+      BarcodeImageReader.decodeFromRgba(renderBits(maggiBits, vertical: true), 60, maggiBits.length * 3),
+      '8901058851755',
+    );
+
+    final nutellaBits = encodeEan13('3017620422003');
+    expect(BarcodeImageReader.decodeFromRgba(renderBits(nutellaBits), nutellaBits.length * 3, 60), '3017620422003');
+
+    final ean8Bits = encodeEan8('96385074');
+    expect(BarcodeImageReader.decodeFromRgba(renderBits(ean8Bits), ean8Bits.length * 3, 60), '96385074');
   });
 }
