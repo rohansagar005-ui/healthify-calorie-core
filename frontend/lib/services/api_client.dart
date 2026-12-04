@@ -395,6 +395,35 @@ class ApiClient {
     return (data['nutrition'] as Map<String, dynamic>?) ?? <String, dynamic>{};
   }
 
+  String? resolveUrl(String? rawUrl) {
+    final trimmed = rawUrl?.trim();
+    if (trimmed == null || trimmed.isEmpty) return null;
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      return trimmed;
+    }
+    return trimmed.startsWith('/') ? '$baseUrl$trimmed' : '$baseUrl/$trimmed';
+  }
+
+  Future<Map<String, dynamic>> submitFoodRequest({
+    required String foodName,
+    String brand = '',
+    String barcode = '',
+    String packSize = '',
+    String notes = '',
+  }) async {
+    return _request(
+      'POST',
+      '/api/v1/foods/request',
+      body: {
+        'food_name': foodName.trim(),
+        'brand': brand.trim(),
+        'barcode': barcode.trim(),
+        'pack_size': packSize.trim(),
+        'notes': notes.trim(),
+      },
+    );
+  }
+
   /// Automatically reads nutrition facts (from a label photo, Open Food Facts nutrition image URL,
   /// or product title/ingredients) via Gemini 4 Hydrogen and saves it permanently to our shared DB.
   Future<FoodItem?> autoEnrichBarcodeWithGemini({

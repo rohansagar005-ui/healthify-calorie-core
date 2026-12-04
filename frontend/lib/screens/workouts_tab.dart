@@ -125,12 +125,16 @@ class _WorkoutsTabState extends State<WorkoutsTab> {
           final preview = _previewBurn(w, mins, dist, reps);
           final cs = Theme.of(ctx).colorScheme;
 
-          return Padding(
+          return SingleChildScrollView(
             padding: EdgeInsets.fromLTRB(20, 18, 20, MediaQuery.of(ctx).viewInsets.bottom + 20),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (widget.api.resolveUrl(w.imageUrl) != null) ...[
+                  _buildWorkoutBanner(widget.api.resolveUrl(w.imageUrl)!, cs),
+                  const SizedBox(height: 12),
+                ],
                 Row(
                   children: [
                     Expanded(
@@ -163,6 +167,10 @@ class _WorkoutsTabState extends State<WorkoutsTab> {
                     ),
                   ],
                 ),
+                if (w.steps.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  _buildStepsList(w.steps, cs),
+                ],
                 const SizedBox(height: 14),
                 TextField(
                   controller: minsCtrl,
@@ -248,6 +256,159 @@ class _WorkoutsTabState extends State<WorkoutsTab> {
           ),
         ),
         actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close'))],
+      ),
+    );
+  }
+
+  Widget _buildWorkoutBanner(String resolvedUrl, ColorScheme cs) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(14),
+      child: Container(
+        width: double.infinity,
+        color: const Color(0xFF121A16),
+        child: AspectRatio(
+          aspectRatio: 16 / 9,
+          child: InteractiveViewer(
+            minScale: 1,
+            maxScale: 3.5,
+            child: Image.network(
+              resolvedUrl,
+              fit: BoxFit.cover,
+              errorBuilder: (_, _, _) => Center(
+                child: Icon(Icons.fitness_center, size: 42, color: cs.primary),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildWorkoutThumb(String? rawUrl, ColorScheme cs, {double width = 88, double height = 50}) {
+    final resolved = widget.api.resolveUrl(rawUrl);
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        width: width,
+        height: height,
+        color: const Color(0xFF121A16),
+        child: resolved != null
+            ? Image.network(
+                resolved,
+                fit: BoxFit.cover,
+                errorBuilder: (_, _, _) => Icon(Icons.fitness_center, color: cs.primary, size: 22),
+              )
+            : Icon(Icons.fitness_center, color: cs.primary, size: 22),
+      ),
+    );
+  }
+
+  Widget _buildStepsList(List<String> steps, ColorScheme cs) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: cs.surfaceContainerHighest.withValues(alpha: 0.45),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Step-by-Step Form Guide',
+            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: cs.primary),
+          ),
+          const SizedBox(height: 8),
+          for (var i = 0; i < steps.length; i++)
+            Padding(
+              padding: EdgeInsets.only(bottom: i == steps.length - 1 ? 0 : 8),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  CircleAvatar(
+                    radius: 11,
+                    backgroundColor: cs.primary,
+                    child: Text(
+                      '${i + 1}',
+                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: cs.onPrimary),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      steps[i],
+                      style: const TextStyle(fontSize: 12.5, height: 1.35),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showSplitExerciseGuide(SplitExercise ex) async {
+    final cs = Theme.of(context).colorScheme;
+    final resolved = widget.api.resolveUrl(ex.imageUrl);
+    bool saving = false;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) => SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(20, 18, 20, MediaQuery.of(ctx).viewInsets.bottom + 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(ex.name, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 4),
+              Text(
+                '${ex.sets} sets × ${ex.reps > 0 ? '${ex.reps} reps' : '${ex.durationMins} mins'} · ${ex.note} · ${ex.met.toStringAsFixed(1)} MET',
+                style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant),
+              ),
+              const SizedBox(height: 12),
+              if (resolved != null) ...[
+                _buildWorkoutBanner(resolved, cs),
+                const SizedBox(height: 6),
+                Text(
+                  'Pinch or zoom illustration for detailed form.',
+                  style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
+                ),
+                const SizedBox(height: 12),
+              ],
+              if (ex.steps.isNotEmpty) ...[
+                _buildStepsList(ex.steps, cs),
+                const SizedBox(height: 14),
+              ],
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: saving
+                      ? null
+                      : () async {
+                          setSheet(() => saving = true);
+                          try {
+                            await widget.api.logWorkout(
+                              diaryDate: widget.selectedDate,
+                              workoutId: ex.workoutId,
+                              durationMins: ex.durationMins.toDouble(),
+                              reps: ex.sets * ex.reps,
+                            );
+                            widget.onWorkoutChanged();
+                            if (ctx.mounted) Navigator.pop(ctx);
+                          } finally {
+                            if (ctx.mounted) setSheet(() => saving = false);
+                          }
+                        },
+                  icon: const Icon(Icons.fitness_center),
+                  label: Text(saving ? 'Logging...' : 'Log Exercise (-${ex.estimatedCaloriesBurned.round()} kcal)'),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -365,24 +526,49 @@ class _WorkoutsTabState extends State<WorkoutsTab> {
                             ),
                             const SizedBox(height: 8),
                             ...activeSplit.exercises.map(
-                              (ex) => ListTile(
-                                contentPadding: EdgeInsets.zero,
-                                title: Text(ex.name, style: const TextStyle(fontWeight: FontWeight.w700)),
-                                subtitle: Text(
-                                  '${ex.sets} sets × ${ex.reps > 0 ? '${ex.reps} reps' : '${ex.durationMins} mins'} · ${ex.note}',
-                                  style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
-                                ),
-                                trailing: FilledButton.tonal(
-                                  onPressed: () async {
-                                    await widget.api.logWorkout(
-                                      diaryDate: widget.selectedDate,
-                                      workoutId: ex.workoutId,
-                                      durationMins: ex.durationMins.toDouble(),
-                                      reps: ex.sets * ex.reps,
-                                    );
-                                    widget.onWorkoutChanged();
-                                  },
-                                  child: Text('-${ex.estimatedCaloriesBurned.round()} kcal'),
+                              (ex) => InkWell(
+                                borderRadius: BorderRadius.circular(12),
+                                onTap: () => _showSplitExerciseGuide(ex),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(vertical: 8),
+                                  child: Row(
+                                    crossAxisAlignment: CrossAxisAlignment.center,
+                                    children: [
+                                      _buildWorkoutThumb(ex.imageUrl, cs, width: 92, height: 52),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Text(ex.name, style: const TextStyle(fontWeight: FontWeight.w700)),
+                                            const SizedBox(height: 2),
+                                            Text(
+                                              '${ex.sets} sets × ${ex.reps > 0 ? '${ex.reps} reps' : '${ex.durationMins} mins'} · ${ex.note}',
+                                              style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                                            ),
+                                            const SizedBox(height: 2),
+                                            Text(
+                                              'Tap for step guide →',
+                                              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: cs.primary),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      FilledButton.tonal(
+                                        onPressed: () async {
+                                          await widget.api.logWorkout(
+                                            diaryDate: widget.selectedDate,
+                                            workoutId: ex.workoutId,
+                                            durationMins: ex.durationMins.toDouble(),
+                                            reps: ex.sets * ex.reps,
+                                          );
+                                          widget.onWorkoutChanged();
+                                        },
+                                        child: Text('-${ex.estimatedCaloriesBurned.round()} kcal'),
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ),
                             ),
@@ -454,6 +640,7 @@ class _WorkoutsTabState extends State<WorkoutsTab> {
                 margin: const EdgeInsets.only(bottom: 8),
                 child: ListTile(
                   onTap: () => _openWorkoutSheet(w),
+                  leading: _buildWorkoutThumb(w.imageUrl, cs, width: 68, height: 42),
                   title: Text(w.name, style: const TextStyle(fontWeight: FontWeight.w600)),
                   subtitle: Text('${w.level} · ${w.activityGroup} · ${est30.$1.toStringAsFixed(1)} MET'),
                   trailing: Text(

@@ -15,6 +15,182 @@ try {
   }
 } catch (_) {}
 
+const WORKOUT_GUIDES = {
+  bench_press: {
+    image_url: '/assets/workouts/bench_press.jpg',
+    steps: [
+      'Lie flat on bench with eyes under bar, feet planted, and shoulder blades pinched back.',
+      'Grip bar just outside shoulder width and lower smoothly to mid-chest with elbows tucked ~45 deg.',
+      'Drive bar upward to lockout while keeping glutes and upper back tight on bench.',
+    ],
+  },
+  shoulder_press: {
+    image_url: '/assets/workouts/shoulder_press.jpg',
+    steps: [
+      'Hold barbell at upper chest just outside shoulders with wrists stacked straight and core braced.',
+      'Press bar vertically past chin and overhead, locking hips and ribs steady.',
+      'Finish directly overhead over midfoot, then lower smoothly under control to start.',
+    ],
+  },
+  push_ups: {
+    image_url: '/assets/workouts/push_ups.jpg',
+    steps: [
+      'Set hands slightly wider than shoulders in a straight high plank with core and glutes engaged.',
+      'Lower chest toward the floor keeping elbows angled back ~45 deg.',
+      'Push the floor away cleanly back to full arm extension without sagging hips.',
+    ],
+  },
+  triceps: {
+    image_url: '/assets/workouts/triceps.jpg',
+    steps: [
+      'Stand or sit tall holding dumbbell overhead with both hands and elbows tucked forward.',
+      'Bend at the elbows to lower weight cleanly behind head while keeping upper arms fixed.',
+      'Extend arms overhead squeezing triceps at the top before repeating.',
+    ],
+  },
+  lat_pulldown: {
+    image_url: '/assets/workouts/lat_pulldown.jpg',
+    steps: [
+      'Lock thighs under pad, grip wide bar outside shoulders, and sit tall with slight chest lift.',
+      'Pull elbows down toward ribs, bringing bar smoothly to upper collarbone.',
+      'Control bar back upward to full lat stretch without swinging torso.',
+    ],
+  },
+  pull_ups: {
+    image_url: '/assets/workouts/pull_ups.jpg',
+    steps: [
+      'Start in a full dead hang gripping bar slightly wider than shoulders and engage lats.',
+      'Drive elbows down and pull chest upward toward bar without kicking legs.',
+      'Clear chin over bar cleanly, pause briefly, and lower smoothly under control.',
+    ],
+  },
+  rowing: {
+    image_url: '/assets/workouts/rowing.jpg',
+    steps: [
+      'Sit upright with knees slightly bent and grip handle with arms extended and flat spine.',
+      'Pull handle toward lower ribs while squeezing shoulder blades cleanly together.',
+      'Extend arms slowly back to start feeling full mid-back stretch.',
+    ],
+  },
+  bicep_curl: {
+    image_url: '/assets/workouts/bicep_curl.jpg',
+    steps: [
+      'Stand tall holding weights at sides with elbows pinned near ribs and palms forward.',
+      'Curl weights smoothly upward without swinging shoulders or torso.',
+      'Squeeze biceps at the top, then lower slowly for 2 seconds to full extension.',
+    ],
+  },
+  squats: {
+    image_url: '/assets/workouts/squats.jpg',
+    steps: [
+      'Set feet shoulder-width apart with toes slightly turned out and brace core tight.',
+      'Sit hips back and bend knees cleanly until thighs are at least parallel to floor.',
+      'Drive firmly through midfoot and heels back to tall standing lockout.',
+    ],
+  },
+  lunges: {
+    image_url: '/assets/workouts/lunges.jpg',
+    steps: [
+      'Stand tall in a split or balanced stance with chest up and core braced.',
+      'Step and bend both knees cleanly to ~90 deg until back knee hovers near floor.',
+      'Push firmly through front foot to return cleanly to standing start.',
+    ],
+  },
+  leg_press: {
+    image_url: '/assets/workouts/leg_press.jpg',
+    steps: [
+      'Place feet shoulder-width apart on sled with lower back and hips pressed flat into seat.',
+      'Unlock safeties and lower sled cleanly until knees bend around ~90 degrees.',
+      'Press platform smoothly through heels back up without snapping or locking knees.',
+    ],
+  },
+  calf_raise: {
+    image_url: '/assets/workouts/calf_raise.jpg',
+    steps: [
+      'Stand tall with balls of feet on edge of step or flat floor and legs straight.',
+      'Lower heels slowly below parallel to get a full stretch along calves.',
+      'Press explosively up onto toes, pause 1 second at top, and repeat smoothly.',
+    ],
+  },
+  deadlifts: {
+    image_url: '/assets/workouts/deadlifts.jpg',
+    steps: [
+      'Stand with midfoot under bar, hinge hips back, keep flat back and grip bar over shins.',
+      'Brace core, pull slack out of bar, and drive floor away keeping bar close to legs.',
+      'Stand tall squeezing glutes at lockout, then hinge hips smoothly back to lower.',
+    ],
+  },
+  plank_tucks: {
+    image_url: '/assets/workouts/plank_tucks.jpg',
+    steps: [
+      'Begin in a solid high plank with wrists stacked under shoulders and abs tight.',
+      'Draw both knees smoothly toward chest while keeping hips low and controlled.',
+      'Extend legs cleanly back to high plank without letting lower back dip.',
+    ],
+  },
+  cardio_running: {
+    image_url: '/assets/workouts/cardio_running.jpg',
+    steps: [
+      'Maintain tall posture with relaxed shoulders and slight forward lean from ankles.',
+      'Land softly on midfoot beneath hips and drive elbows rhythmically back.',
+      'Breathe steadily in an even cadence matching your target pace.',
+    ],
+  },
+  yoga_flow: {
+    image_url: '/assets/workouts/yoga_flow.jpg',
+    steps: [
+      'Ground feet firmly on mat, lengthen spine, and take 3 slow belly breaths.',
+      'Inhale sweeping arms cleanly overhead without shrugging shoulders toward ears.',
+      'Exhale hinging smoothly from hips into stretch/hold with relaxed neck.',
+    ],
+  },
+};
+
+const WORKOUT_ID_TO_GUIDE = {
+  608: 'bench_press',
+  632: 'shoulder_press',
+  15: 'push_ups',
+  329: 'triceps',
+  330: 'triceps',
+  2365: 'lat_pulldown',
+  117: 'pull_ups',
+  34: 'rowing',
+  333: 'bicep_curl',
+  334: 'bicep_curl',
+  664: 'squats',
+  118: 'squats',
+  670: 'lunges',
+  116: 'lunges',
+  820: 'leg_press',
+  694: 'calf_raise',
+  774: 'calf_raise',
+  628: 'deadlifts',
+  278: 'plank_tucks',
+};
+
+function resolveWorkoutVisual(workout) {
+  const byId = WORKOUT_ID_TO_GUIDE[Number(workout?.id)];
+  if (byId && WORKOUT_GUIDES[byId]) return WORKOUT_GUIDES[byId];
+
+  const text = `${workout?.name || ''} ${workout?.activity_group || ''} ${workout?.category || ''}`.toLowerCase();
+  if (text.includes('bench press') || text.includes('chest press') || text.includes('fly')) return WORKOUT_GUIDES.bench_press;
+  if (text.includes('shoulder press') || text.includes('overhead press') || text.includes('military')) return WORKOUT_GUIDES.shoulder_press;
+  if (text.includes('push up') || text.includes('push-up') || text.includes('pushup')) return WORKOUT_GUIDES.push_ups;
+  if (text.includes('tricep') || text.includes('dip')) return WORKOUT_GUIDES.triceps;
+  if (text.includes('lat pulldown') || text.includes('pulldown')) return WORKOUT_GUIDES.lat_pulldown;
+  if (text.includes('pull up') || text.includes('pull-up') || text.includes('chin up')) return WORKOUT_GUIDES.pull_ups;
+  if (text.includes('row')) return WORKOUT_GUIDES.rowing;
+  if (text.includes('bicep') || text.includes('curl')) return WORKOUT_GUIDES.bicep_curl;
+  if (text.includes('deadlift') || text.includes('rdl') || text.includes('hip thrust')) return WORKOUT_GUIDES.deadlifts;
+  if (text.includes('leg press')) return WORKOUT_GUIDES.leg_press;
+  if (text.includes('calf')) return WORKOUT_GUIDES.calf_raise;
+  if (text.includes('lunge') || text.includes('step up')) return WORKOUT_GUIDES.lunges;
+  if (text.includes('squat')) return WORKOUT_GUIDES.squats;
+  if (text.includes('plank') || text.includes('crunch') || text.includes('ab ') || text.includes('core')) return WORKOUT_GUIDES.plank_tucks;
+  if (text.includes('yoga') || text.includes('stretch') || text.includes('isometric') || text.includes('asana')) return WORKOUT_GUIDES.yoga_flow;
+  return WORKOUT_GUIDES.cardio_running;
+}
+
 const WORKOUT_SPLITS = [
   {
     key: 'push',
@@ -129,6 +305,7 @@ router.get('/splits', requireAuth, (req, res) => {
           reps: item.sets * item.reps,
           calorieBurnMapPerMin: burnMap,
         });
+        const visual = resolveWorkoutVisual(w);
         return {
           ...item,
           name: w.name,
@@ -137,6 +314,8 @@ router.get('/splits', requireAuth, (req, res) => {
           activity_group: w.activity_group,
           met: calc.met,
           estimated_calories_burned: calc.caloriesBurned,
+          image_url: visual.image_url,
+          steps: visual.steps,
         };
       })
       .filter(Boolean);
@@ -236,7 +415,15 @@ router.get('/search', requireAuth, (req, res) => {
        ORDER BY ${orderClause}
        LIMIT ? OFFSET ?`
     )
-    .all(...params, ...orderParams, limit, offset);
+    .all(...params, ...orderParams, limit, offset)
+    .map((item) => {
+      const visual = resolveWorkoutVisual(item);
+      return {
+        ...item,
+        image_url: visual.image_url,
+        steps: visual.steps,
+      };
+    });
 
   return res.json({ query: q, count: items.length, items });
 });

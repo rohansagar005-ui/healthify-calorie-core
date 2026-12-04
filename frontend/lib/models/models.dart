@@ -566,6 +566,8 @@ class WorkoutItem {
   final double? constant;
   final double? squareCoeff;
   final double? cubicCoeff;
+  final String? imageUrl;
+  final List<String> steps;
 
   const WorkoutItem({
     required this.id,
@@ -581,6 +583,8 @@ class WorkoutItem {
     this.constant,
     this.squareCoeff,
     this.cubicCoeff,
+    this.imageUrl,
+    this.steps = const [],
   });
 
   factory WorkoutItem.fromJson(Map<String, dynamic> json) => WorkoutItem(
@@ -597,6 +601,8 @@ class WorkoutItem {
         constant: (json['constant'] as num?)?.toDouble(),
         squareCoeff: (json['square_coeff'] as num?)?.toDouble(),
         cubicCoeff: (json['cubic_coeff'] as num?)?.toDouble(),
+        imageUrl: json['image_url'] as String?,
+        steps: ((json['steps'] as List<dynamic>?) ?? []).map((e) => e.toString()).toList(),
       );
 }
 
@@ -610,6 +616,8 @@ class SplitExercise {
   final String note;
   final double met;
   final double estimatedCaloriesBurned;
+  final String? imageUrl;
+  final List<String> steps;
 
   const SplitExercise({
     required this.workoutId,
@@ -621,6 +629,8 @@ class SplitExercise {
     required this.note,
     required this.met,
     required this.estimatedCaloriesBurned,
+    this.imageUrl,
+    this.steps = const [],
   });
 
   factory SplitExercise.fromJson(Map<String, dynamic> json) => SplitExercise(
@@ -633,6 +643,8 @@ class SplitExercise {
         note: (json['note'] as String?) ?? '',
         met: (json['met'] as num?)?.toDouble() ?? 3.8,
         estimatedCaloriesBurned: (json['estimated_calories_burned'] as num?)?.toDouble() ?? 0,
+        imageUrl: json['image_url'] as String?,
+        steps: ((json['steps'] as List<dynamic>?) ?? []).map((e) => e.toString()).toList(),
       );
 }
 

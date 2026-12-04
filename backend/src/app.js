@@ -1,3 +1,4 @@
+const path = require('node:path');
 const express = require('express');
 const cors = require('cors');
 const { firestoreSync } = require('./db');
@@ -15,6 +16,7 @@ firestoreSync.ensureHydrated().catch(() => {});
 
 app.use(cors());
 app.use(express.json({ limit: '15mb' }));
+app.use('/assets', express.static(path.join(__dirname, '..', 'public')));
 
 app.get('/health', (_req, res) => {
   res.json({

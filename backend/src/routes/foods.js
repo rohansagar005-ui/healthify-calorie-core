@@ -10,6 +10,7 @@ const {
   round2,
 } = require('../services/nutrition');
 const { recognizeImageBuffer } = require('../services/nutritionLabelOcr');
+const { deliverEmail, hasEmailProvider } = require('../services/mailer');
 
 const router = express.Router();
 
@@ -452,10 +453,14 @@ router.get('/search', requireAuth, async (req, res) => {
 
   let globalFormatted = [];
   if (q.length >= 2 && offset === 0 && (!category || category === 'PF') && (includeGlobal || catalogFormatted.length < 10)) {
-    globalFormatted = await searchGlobalUsdaFoods(q, 18);
+    globalFormatted = await searchGlobalUsdaFoods(q, 30);
   } else if (!q && offset === 0 && (!category || category === 'PF')) {
     const featuredBrands = appDb
-      .prepare(`SELECT * FROM global_foods_cache WHERE fdc_id BETWEEN 9000001 AND 9000010 ORDER BY fdc_id ASC LIMIT 4`)
+      .prepare(
+        `SELECT * FROM global_foods_cache
+         WHERE fdc_id IN (9000001, 9000003, 9000035, 9000037, 9000066, 9000072)
+         ORDER BY fdc_id ASC`
+      )
       .all();
     globalFormatted = featuredBrands.map(formatGlobalFood);
   }
@@ -935,6 +940,93 @@ router.post('/barcode/ocr-label', requireAuth, async (req, res) => {
     return res.json({ nutrition });
   } catch (err) {
     return res.status(500).json({ error: `OCR failed: ${err.message}` });
+  }
+});
+
+router.post('/request', requireAuth, async (req, res) => {
+  try {
+    const foodName = String(req.body?.food_name || '').trim();
+    const brand = String(req.body?.brand || '').trim();
+    const barcode = String(req.body?.barcode || '').replace(/[^0-9A-Za-z]/g, '').trim();
+    const packSize = String(req.body?.pack_size || '').trim();
+    const notes = String(req.body?.notes || '').trim();
+
+    if (!foodName && !barcode) {
+      return res.status(400).json({ error: 'Please tell us the food name or barcode to request.' });
+    }
+
+    const user = appDb.prepare('SELECT id, name, email FROM users WHERE id = ?').get(req.user.id);
+    const resolvedName = foodName || `Packaged Item (${barcode})`;
+    const insertRes = appDb
+      .prepare(
+        `INSERT INTO food_requests (user_id, user_name, user_email, barcode, food_name, brand, pack_size, notes, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending')`
+      )
+      .run(
+        req.user.id,
+        user?.name || '',
+        user?.email || '',
+        barcode,
+        resolvedName,
+        brand,
+        packSize,
+        notes
+      );
+
+    const saved = appDb.prepare('SELECT * FROM food_requests WHERE id = ?').get(insertRes.lastInsertRowid);
+    if (firestoreSync.isEnabled() && saved) {
+      await firestoreSync.upsertDoc('food_requests', saved).catch(() => {});
+    }
+
+    const ownerEmail = process.env.OWNER_EMAIL || 'rohansagar005@gmail.com';
+    const subject = `NutriPulse Food Request: ${resolvedName}${brand ? ` (${brand})` : ''}`;
+    const text = [
+      'A user submitted a missing food request on NutriPulse:',
+      '',
+      `Food / Product: ${resolvedName}`,
+      `Brand: ${brand || '-'}`,
+      `Barcode: ${barcode || '-'}`,
+      `Pack / Serving Size: ${packSize || '-'}`,
+      `Notes: ${notes || '-'}`,
+      '',
+      `Requested By: ${user?.name || 'User'} <${user?.email || 'no-email'}> (id ${req.user.id})`,
+      `Request ID: #${saved?.id}`,
+    ].join('\n');
+    const html = `<div style="font-family:sans-serif;padding:16px">
+      <h2>NutriPulse — New Food Request #${saved?.id}</h2>
+      <p><b>Food / Product:</b> ${resolvedName}</p>
+      <p><b>Brand:</b> ${brand || '-'}</p>
+      <p><b>Barcode:</b> ${barcode || '-'}</p>
+      <p><b>Pack / Serving Size:</b> ${packSize || '-'}</p>
+      <p><b>Notes:</b> ${notes || '-'}</p>
+      <hr/>
+      <p style="color:#666;font-size:12px">Requested by ${user?.name || 'User'} (${user?.email || 'no-email'}, user #${req.user.id})</p>
+    </div>`;
+
+    let delivery = 'saved_in_db';
+    if (hasEmailProvider()) {
+      try {
+        const provider = await deliverEmail({
+          to: ownerEmail,
+          subject,
+          text,
+          html,
+          replyTo: user?.email || null,
+        });
+        if (provider) delivery = provider;
+      } catch (mailErr) {
+        console.warn('[foods/request] Email send warning:', mailErr.message);
+      }
+    }
+
+    return res.status(201).json({
+      ok: true,
+      delivery,
+      owner_email: ownerEmail,
+      request: saved,
+    });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
   }
 });
 

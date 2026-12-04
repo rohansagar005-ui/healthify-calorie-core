@@ -170,7 +170,7 @@ class _CalculatorTabState extends State<CalculatorTab> {
     if (lookupErr != null) {
       final msg = lookupErr.toString().toLowerCase();
       if (msg.contains('not found') || msg.contains('404')) {
-        await _promptAutoAddPackagedProduct(barcode: code);
+        await _openRequestFoodDialog(barcode: code);
       } else {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -186,36 +186,37 @@ class _CalculatorTabState extends State<CalculatorTab> {
       return;
     }
 
-    // Friendly non-AI flow: let user snap the Nutrition Facts label & fill missing details
-    await _promptAutoAddPackagedProduct(
+    await _openRequestFoodDialog(
       barcode: code,
       existingName: outcome?.food?.foodName,
       barcodeContext: outcome?.barcodeContext,
     );
   }
 
-  Future<void> _promptAutoAddPackagedProduct({
-    required String barcode,
+  Future<void> _openRequestFoodDialog({
+    String barcode = '',
     String? existingName,
     Map<String, dynamic>? barcodeContext,
+    String? initialFoodName,
   }) async {
-    final savedFood = await showDialog<FoodItem>(
+    final submittedName = await showDialog<String>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => _AddPackagedFoodDialog(
+      builder: (_) => _RequestMissingFoodDialog(
         api: widget.api,
-        picker: _picker,
         barcode: barcode,
         existingName: existingName,
         barcodeContext: barcodeContext,
+        initialFoodName: initialFoodName,
       ),
     );
 
-    if (savedFood != null && mounted) {
+    if (submittedName != null && submittedName.isNotEmpty && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Saved ${savedFood.foodName} — ready to log!')),
+        SnackBar(
+          content: Text('Thanks! Request for "$submittedName" sent to our team — we’ll add it soon.'),
+        ),
       );
-      await _openCalculator(savedFood);
     }
   }
 
@@ -986,7 +987,18 @@ class _CalculatorTabState extends State<CalculatorTab> {
             children: [
               Icon(Icons.search_off_rounded, size: 42, color: cs.onSurfaceVariant),
               const SizedBox(height: 8),
-              const Text('No matching foods found. Try simpler words or create a custom food.', textAlign: TextAlign.center),
+              const Text(
+                'Couldn’t find that item yet. Let us know what you need and our team will add it!',
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 12),
+              FilledButton.tonalIcon(
+                onPressed: () => _openRequestFoodDialog(
+                  initialFoodName: _searchCtrl.text.trim(),
+                ),
+                icon: const Icon(Icons.email_outlined, size: 18),
+                label: const Text('Request Food via Email'),
+              ),
             ],
           ),
         ),
@@ -1112,44 +1124,34 @@ class _CalculatorTabState extends State<CalculatorTab> {
   }
 }
 
-class _AddPackagedFoodDialog extends StatefulWidget {
+class _RequestMissingFoodDialog extends StatefulWidget {
   final ApiClient api;
-  final ImagePicker picker;
   final String barcode;
   final String? existingName;
   final Map<String, dynamic>? barcodeContext;
+  final String? initialFoodName;
 
-  const _AddPackagedFoodDialog({
+  const _RequestMissingFoodDialog({
     required this.api,
-    required this.picker,
-    required this.barcode,
+    this.barcode = '',
     this.existingName,
     this.barcodeContext,
+    this.initialFoodName,
   });
 
   @override
-  State<_AddPackagedFoodDialog> createState() => _AddPackagedFoodDialogState();
+  State<_RequestMissingFoodDialog> createState() => _RequestMissingFoodDialogState();
 }
 
-class _AddPackagedFoodDialogState extends State<_AddPackagedFoodDialog> {
+class _RequestMissingFoodDialogState extends State<_RequestMissingFoodDialog> {
   late final TextEditingController _nameCtrl;
-  late final TextEditingController _serveNameCtrl;
-  late final TextEditingController _serveWeightCtrl;
-  final _calCtrl = TextEditingController();
-  final _proCtrl = TextEditingController();
-  final _carbCtrl = TextEditingController();
-  final _fatCtrl = TextEditingController();
-  final _fibCtrl = TextEditingController();
-  final _sugarCtrl = TextEditingController();
+  late final TextEditingController _brandCtrl;
+  late final TextEditingController _packCtrl;
+  late final TextEditingController _barcodeCtrl;
+  final _notesCtrl = TextEditingController();
 
-  Uint8List? _labelBytes;
-  late bool _perServing;
-  bool _saving = false;
-  bool _readingOcr = false;
-  double? _ocrSaturatedFats;
-  double? _ocrSodium;
-  String? _statusMsg;
-  bool _statusIsError = false;
+  bool _sending = false;
+  String? _errorMsg;
   late String _preName;
 
   @override
@@ -1157,207 +1159,70 @@ class _AddPackagedFoodDialogState extends State<_AddPackagedFoodDialog> {
     super.initState();
     _preName = widget.existingName?.trim().isNotEmpty == true
         ? widget.existingName!.trim()
-        : (widget.barcodeContext?['product_name']?.toString().trim() ?? '');
-    final preServeName =
-        (widget.barcodeContext?['serving_name']?.toString().trim().isNotEmpty ?? false)
-            ? widget.barcodeContext!['serving_name'].toString().trim()
-            : 'serve';
-    final preServeGrams = (widget.barcodeContext?['serve_grams'] as num?)?.toDouble();
+        : (widget.barcodeContext?['product_name']?.toString().trim().isNotEmpty == true
+            ? widget.barcodeContext!['product_name'].toString().trim()
+            : (widget.initialFoodName?.trim() ?? ''));
+    final preBrand = widget.barcodeContext?['brands']?.toString().trim() ?? '';
+    final prePack = widget.barcodeContext?['serving_size']?.toString().trim() ?? '';
 
     _nameCtrl = TextEditingController(text: _preName);
-    _serveNameCtrl = TextEditingController(text: preServeName);
-    _serveWeightCtrl = TextEditingController(
-      text: (preServeGrams != null && preServeGrams > 0)
-          ? _fmtNum(preServeGrams)
-          : '100',
-    );
-    _perServing = preServeGrams != null && preServeGrams > 0 && preServeGrams != 100;
+    _brandCtrl = TextEditingController(text: preBrand);
+    _packCtrl = TextEditingController(text: prePack);
+    _barcodeCtrl = TextEditingController(text: widget.barcode.trim());
   }
-
-  String _fmtNum(double v) => v == v.roundToDouble() ? v.toInt().toString() : v.toString();
 
   @override
   void dispose() {
     _nameCtrl.dispose();
-    _serveNameCtrl.dispose();
-    _serveWeightCtrl.dispose();
-    _calCtrl.dispose();
-    _proCtrl.dispose();
-    _carbCtrl.dispose();
-    _fatCtrl.dispose();
-    _fibCtrl.dispose();
-    _sugarCtrl.dispose();
+    _brandCtrl.dispose();
+    _packCtrl.dispose();
+    _barcodeCtrl.dispose();
+    _notesCtrl.dispose();
     super.dispose();
-  }
-
-  double? _parseNum(TextEditingController c) {
-    final raw = c.text.trim().replaceAll(',', '.');
-    if (raw.isEmpty) return null;
-    return double.tryParse(raw);
-  }
-
-  Future<void> _snapLabel(ImageSource source) async {
-    setState(() {
-      _statusMsg = null;
-      _statusIsError = false;
-    });
-    try {
-      final picked = await widget.picker.pickImage(
-        source: source,
-        maxWidth: 1200,
-        imageQuality: 85,
-        requestFullMetadata: false,
-      );
-      if (picked == null) return;
-      final bytes = await picked.readAsBytes();
-      if (!mounted) return;
-      setState(() {
-        _labelBytes = bytes;
-        _readingOcr = true;
-        _statusMsg = 'Reading nutrition facts from your photo...';
-        _statusIsError = false;
-      });
-
-      int filledCount = 0;
-      try {
-        final ocr = await widget.api.ocrNutritionLabel(bytes);
-        if (!mounted) return;
-
-        bool setField(TextEditingController ctrl, dynamic rawVal) {
-          final numVal = (rawVal as num?)?.toDouble();
-          if (numVal == null || numVal < 0) return false;
-          ctrl.text = _fmtNum(numVal);
-          return true;
-        }
-
-        if (setField(_calCtrl, ocr['calories'])) filledCount++;
-        if (setField(_proCtrl, ocr['protein'])) filledCount++;
-        if (setField(_carbCtrl, ocr['carbs'])) filledCount++;
-        if (setField(_fatCtrl, ocr['fats'])) filledCount++;
-        if (setField(_fibCtrl, ocr['fibre'])) filledCount++;
-        if (setField(_sugarCtrl, ocr['sugar'])) filledCount++;
-
-        final serveG = (ocr['serve_grams'] as num?)?.toDouble();
-        if (serveG != null && serveG > 0) {
-          _serveWeightCtrl.text = _fmtNum(serveG);
-        }
-        final sName = ocr['serving_name']?.toString().trim() ?? '';
-        if (sName.isNotEmpty) {
-          _serveNameCtrl.text = sName;
-        }
-        final basis = ocr['basis']?.toString();
-        if (basis == 'per_serving') {
-          _perServing = true;
-        } else if (basis == 'per_100g') {
-          _perServing = false;
-        }
-        _ocrSaturatedFats = (ocr['saturated_fats'] as num?)?.toDouble();
-        _ocrSodium = (ocr['sodium'] as num?)?.toDouble();
-      } catch (_) {
-        // Silent fallback: photo is shown right above so user can still fill manually
-      }
-
-      if (!mounted) return;
-      setState(() {
-        _readingOcr = false;
-        _statusIsError = false;
-        if (filledCount >= 2) {
-          _statusMsg =
-              'Auto-filled $filledCount values from your photo! Review them, enter Product Name, and tap Save.';
-        } else if (filledCount == 1) {
-          _statusMsg =
-              'Found 1 value from your photo — please fill in the remaining numbers & Product Name.';
-        } else {
-          _statusMsg =
-              'Photo attached! Couldn’t read the numbers clearly — please type what you see above.';
-        }
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _readingOcr = false;
-        _statusMsg = 'Could not open photo: $e';
-        _statusIsError = true;
-      });
-    }
   }
 
   Future<void> _submit() async {
     final name = _nameCtrl.text.trim();
-    if (name.isEmpty) {
-      setState(() {
-        _statusMsg = 'Please enter the product name.';
-        _statusIsError = true;
-      });
+    final barcode = _barcodeCtrl.text.trim();
+    if (name.isEmpty && barcode.isEmpty) {
+      setState(() => _errorMsg = 'Please enter the food name or barcode so we know what to add.');
       return;
     }
-    final cal = _parseNum(_calCtrl);
-    if (cal == null || cal < 0) {
-      setState(() {
-        _statusMsg = 'Please enter calories from the nutrition label.';
-        _statusIsError = true;
-      });
-      return;
-    }
-    final serveW = _parseNum(_serveWeightCtrl) ?? 100.0;
-    if (serveW <= 0) {
-      setState(() {
-        _statusMsg = 'Serving weight must be greater than 0g.';
-        _statusIsError = true;
-      });
-      return;
-    }
-
-    final scale = _perServing ? (100.0 / serveW) : 1.0;
-    final pro = (_parseNum(_proCtrl) ?? 0.0) * scale;
-    final carb = (_parseNum(_carbCtrl) ?? 0.0) * scale;
-    final fat = (_parseNum(_fatCtrl) ?? 0.0) * scale;
-    final fib = (_parseNum(_fibCtrl) ?? 0.0) * scale;
-    final sugarVal = _parseNum(_sugarCtrl);
-    final cal100 = cal * scale;
-    final sName = _serveNameCtrl.text.trim().isEmpty ? 'serve' : _serveNameCtrl.text.trim();
 
     setState(() {
-      _saving = true;
-      _statusMsg = 'Saving to NutriPulse database...';
-      _statusIsError = false;
+      _sending = true;
+      _errorMsg = null;
     });
-
     try {
-      final registered = await widget.api.registerBarcodeFood(
-        barcode: widget.barcode,
-        foodName: name,
-        caloriesPer100g: cal100,
-        proteinPer100g: pro,
-        carbsPer100g: carb,
-        fatsPer100g: fat,
-        fibrePer100g: fib,
-        sugar: sugarVal != null ? sugarVal * scale : null,
-        saturatedFats: _ocrSaturatedFats != null ? _ocrSaturatedFats! * scale : null,
-        sodium: _ocrSodium != null ? _ocrSodium! * scale : null,
-        measureName: sName,
-        measureWeight: serveW,
-        imageUrl: widget.barcodeContext?['image_url']?.toString(),
-        source: 'user_contributed',
+      await widget.api.submitFoodRequest(
+        foodName: name.isNotEmpty ? name : 'Packaged Item ($barcode)',
+        brand: _brandCtrl.text.trim(),
+        barcode: barcode,
+        packSize: _packCtrl.text.trim(),
+        notes: _notesCtrl.text.trim(),
       );
-      if (mounted) Navigator.pop(context, registered);
+      if (mounted) {
+        Navigator.pop(context, name.isNotEmpty ? name : barcode);
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _saving = false;
-        _statusMsg = 'Could not save right now: $e';
-        _statusIsError = true;
+        _sending = false;
+        _errorMsg = 'Could not send request right now. Please check connection and try again.';
       });
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final busy = _saving || _readingOcr;
+    final intro = widget.barcode.trim().isNotEmpty
+        ? (_preName.isNotEmpty
+            ? 'We don’t have full nutrition details for "$_preName" yet! Send this quick request and our team will add it soon.'
+            : 'We don’t have this packaged item (${widget.barcode}) in our catalog yet! Submit the product name below to email our team — we’ll add it soon.')
+        : 'Can’t find a food in our catalog? Tell us what you’re looking for and we’ll email our team to add it!';
+
     return AlertDialog(
-      title: Text(
-        _preName.isNotEmpty ? 'Add Nutrition Facts' : 'New Packaged Food',
-      ),
+      title: const Text('Request Missing Food'),
       content: SizedBox(
         width: 420,
         child: SingleChildScrollView(
@@ -1365,74 +1230,15 @@ class _AddPackagedFoodDialogState extends State<_AddPackagedFoodDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(
-                _preName.isNotEmpty
-                    ? 'We spotted "$_preName" (${widget.barcode}). Snap the Nutrition Facts label to auto-fill the numbers, review anything missing, and save it for everyone!'
-                    : 'Looks like a brand-new item (${widget.barcode})! Snap the Nutrition Facts label — we’ll auto-fill the numbers it reads so you can review, enter the name, and save it for everyone.',
-                style: const TextStyle(fontSize: 12.5, height: 1.35),
-              ),
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  if (!kIsWeb)
-                    FilledButton.icon(
-                      onPressed: busy ? null : () => _snapLabel(ImageSource.camera),
-                      icon: const Icon(Icons.photo_camera, size: 18),
-                      label: Text(_labelBytes == null ? 'Snap Nutrition Label' : 'Retake Label'),
-                    ),
-                  FilledButton.tonalIcon(
-                    onPressed: busy ? null : () => _snapLabel(ImageSource.gallery),
-                    icon: const Icon(Icons.photo_library_outlined, size: 18),
-                    label: const Text('From Photo'),
-                  ),
-                ],
-              ),
-              if (_labelBytes != null) ...[
-                const SizedBox(height: 10),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(10),
-                  child: Container(
-                    height: 170,
-                    color: Colors.black12,
-                    child: InteractiveViewer(
-                      minScale: 1,
-                      maxScale: 4,
-                      child: Image.memory(_labelBytes!, fit: BoxFit.contain),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 4),
-                const Text(
-                  'Pinch/zoom the photo above to double-check auto-filled values.',
-                  style: TextStyle(fontSize: 11, color: Colors.grey),
-                ),
-              ],
-              if (_readingOcr || _saving) ...[
-                const SizedBox(height: 10),
-                const LinearProgressIndicator(minHeight: 2),
-              ],
-              if (_statusMsg != null) ...[
-                const SizedBox(height: 8),
-                Text(
-                  _statusMsg!,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: _statusIsError
-                        ? Theme.of(context).colorScheme.error
-                        : Theme.of(context).colorScheme.primary,
-                  ),
-                ),
-              ],
+              Text(intro, style: const TextStyle(fontSize: 12.5, height: 1.35)),
               const SizedBox(height: 12),
               TextField(
                 controller: _nameCtrl,
-                enabled: !busy,
+                enabled: !_sending,
                 textCapitalization: TextCapitalization.words,
                 decoration: const InputDecoration(
-                  labelText: 'Product Name *',
-                  hintText: 'e.g. True Elements Crunchy Muesli',
+                  labelText: 'Food / Product Name *',
+                  hintText: 'e.g. Haldiram Boondi or Lay’s Magic Masala',
                   isDense: true,
                 ),
               ),
@@ -1441,11 +1247,12 @@ class _AddPackagedFoodDialogState extends State<_AddPackagedFoodDialog> {
                 children: [
                   Expanded(
                     child: TextField(
-                      controller: _serveNameCtrl,
-                      enabled: !busy,
+                      controller: _brandCtrl,
+                      enabled: !_sending,
+                      textCapitalization: TextCapitalization.words,
                       decoration: const InputDecoration(
-                        labelText: 'Serving Unit',
-                        hintText: 'serve / pack',
+                        labelText: 'Brand (optional)',
+                        hintText: 'e.g. Haldiram’s',
                         isDense: true,
                       ),
                     ),
@@ -1453,11 +1260,11 @@ class _AddPackagedFoodDialogState extends State<_AddPackagedFoodDialog> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: TextField(
-                      controller: _serveWeightCtrl,
-                      enabled: !busy,
-                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      controller: _packCtrl,
+                      enabled: !_sending,
                       decoration: const InputDecoration(
-                        labelText: 'Serving Weight (g)',
+                        labelText: 'Pack / Weight (optional)',
+                        hintText: 'e.g. 50g pack',
                         isDense: true,
                       ),
                     ),
@@ -1465,120 +1272,50 @@ class _AddPackagedFoodDialogState extends State<_AddPackagedFoodDialog> {
                 ],
               ),
               const SizedBox(height: 10),
-              Wrap(
-                spacing: 8,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  const Text('Values are:', style: TextStyle(fontSize: 12)),
-                  ChoiceChip(
-                    label: const Text('Per 100g'),
-                    selected: !_perServing,
-                    onSelected: busy ? null : (_) => setState(() => _perServing = false),
-                  ),
-                  ChoiceChip(
-                    label: const Text('Per Serving'),
-                    selected: _perServing,
-                    onSelected: busy ? null : (_) => setState(() => _perServing = true),
-                  ),
-                ],
+              TextField(
+                controller: _barcodeCtrl,
+                enabled: !_sending,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: 'Barcode Digits (optional)',
+                  isDense: true,
+                ),
               ),
               const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _calCtrl,
-                      enabled: !busy,
-                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      decoration: const InputDecoration(
-                        labelText: 'Calories (kcal) *',
-                        isDense: true,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: TextField(
-                      controller: _proCtrl,
-                      enabled: !busy,
-                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      decoration: const InputDecoration(
-                        labelText: 'Protein (g)',
-                        isDense: true,
-                      ),
-                    ),
-                  ),
-                ],
+              TextField(
+                controller: _notesCtrl,
+                enabled: !_sending,
+                maxLines: 2,
+                decoration: const InputDecoration(
+                  labelText: 'Notes / Flavour Details (optional)',
+                  hintText: 'Anything extra to help us find the exact item',
+                  isDense: true,
+                ),
               ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _carbCtrl,
-                      enabled: !busy,
-                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      decoration: const InputDecoration(
-                        labelText: 'Carbs (g)',
-                        isDense: true,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: TextField(
-                      controller: _fatCtrl,
-                      enabled: !busy,
-                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      decoration: const InputDecoration(
-                        labelText: 'Fats (g)',
-                        isDense: true,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _fibCtrl,
-                      enabled: !busy,
-                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      decoration: const InputDecoration(
-                        labelText: 'Fibre (g, optional)',
-                        isDense: true,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: TextField(
-                      controller: _sugarCtrl,
-                      enabled: !busy,
-                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      decoration: const InputDecoration(
-                        labelText: 'Sugar (g, optional)',
-                        isDense: true,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+              if (_sending) ...[
+                const SizedBox(height: 10),
+                const LinearProgressIndicator(minHeight: 2),
+              ],
+              if (_errorMsg != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  _errorMsg!,
+                  style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.error),
+                ),
+              ],
             ],
           ),
         ),
       ),
       actions: [
         TextButton(
-          onPressed: busy ? null : () => Navigator.pop(context),
+          onPressed: _sending ? null : () => Navigator.pop(context),
           child: const Text('Cancel'),
         ),
         FilledButton.icon(
-          onPressed: busy ? null : _submit,
-          icon: const Icon(Icons.check, size: 18),
-          label: const Text('Save & Log'),
+          onPressed: _sending ? null : _submit,
+          icon: const Icon(Icons.send_rounded, size: 18),
+          label: const Text('Send Request'),
         ),
       ],
     );

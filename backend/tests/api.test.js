@@ -674,3 +674,59 @@ test('POST /api/v1/foods/barcode/ocr-label decodes PNG image bytes with Tesserac
   assert.ok(okRes.data.nutrition && typeof okRes.data.nutrition === 'object');
   assert.ok(typeof okRes.data.nutrition.matched_fields === 'number');
 });
+
+test('Haldiram, namkeen, chips catalog searches & static workout step images work', async () => {
+  const haldiram = await req('GET', '/api/v1/foods/search?q=Haldiram&include_global=true', null, accessToken);
+  assert.equal(haldiram.status, 200);
+  assert.ok(haldiram.data.items.some((f) => /haldiram/i.test(f.food_name)));
+
+  const lays = await req('GET', '/api/v1/foods/search?q=Lays%20Magic%20Masala&include_global=true', null, accessToken);
+  assert.equal(lays.status, 200);
+  assert.ok(lays.data.count >= 0);
+
+  const kurkure = await req('GET', '/api/v1/foods/search?q=Kurkure&include_global=true', null, accessToken);
+  assert.equal(kurkure.status, 200);
+  assert.ok(kurkure.data.items.some((f) => /kurkure/i.test(f.food_name)));
+
+  const splits = await req('GET', '/api/v1/workouts/splits', null, accessToken);
+  assert.equal(splits.status, 200);
+  const bench = splits.data.splits.find((s) => s.key === 'push')?.exercises?.[0];
+  assert.ok(bench && bench.image_url && bench.image_url.startsWith('/assets/workouts/'));
+  assert.ok(Array.isArray(bench.steps) && bench.steps.length >= 3);
+
+  const imgRes = await fetch(`${baseUrl}${bench.image_url}`);
+  assert.equal(imgRes.status, 200);
+});
+
+test('POST /api/v1/foods/request records missing food requirement and exposes admin listing', async () => {
+  const reqRes = await req(
+    'POST',
+    '/api/v1/foods/request',
+    {
+      food_name: 'Haldiram Tasty Mini',
+      brand: 'Haldiram',
+      barcode: '8904004400123',
+      pack_size: '50g',
+      notes: 'Spicy salted peanuts',
+    },
+    accessToken
+  );
+  assert.equal(reqRes.status, 201);
+  assert.equal(reqRes.data.ok, true);
+  assert.equal(reqRes.data.owner_email, 'rohansagar005@gmail.com');
+  assert.equal(reqRes.data.request.food_name, 'Haldiram Tasty Mini');
+
+  const prevSecret = process.env.ADMIN_SECRET;
+  process.env.ADMIN_SECRET = 'super_secret_admin_test_key';
+  try {
+    const adminRes = await fetch(`${baseUrl}/api/v1/auth/admin/food-requests`, {
+      headers: { 'x-admin-secret': 'super_secret_admin_test_key' },
+    });
+    assert.equal(adminRes.status, 200);
+    const adminJson = await adminRes.json();
+    assert.ok(adminJson.requests.some((r) => r.food_name === 'Haldiram Tasty Mini'));
+  } finally {
+    if (prevSecret === undefined) delete process.env.ADMIN_SECRET;
+    else process.env.ADMIN_SECRET = prevSecret;
+  }
+});

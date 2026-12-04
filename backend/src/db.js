@@ -276,6 +276,21 @@ appDb.exec(`
     measure_weight REAL NOT NULL DEFAULT 100,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
+
+  CREATE TABLE IF NOT EXISTS food_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    user_name TEXT DEFAULT '',
+    user_email TEXT DEFAULT '',
+    barcode TEXT DEFAULT '',
+    food_name TEXT NOT NULL,
+    brand TEXT DEFAULT '',
+    pack_size TEXT DEFAULT '',
+    notes TEXT DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+  );
 `);
 
 function ensureColumns(table, cols) {

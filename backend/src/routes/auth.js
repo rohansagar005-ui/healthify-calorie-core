@@ -2,11 +2,11 @@ const crypto = require('node:crypto');
 const express = require('express');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
-const nodemailer = require('nodemailer');
 const { appDb, firestoreSync } = require('../db');
 const config = require('../config');
 const { requireAuth } = require('../middleware/auth');
 const { calculateBmrAndBudget } = require('../services/nutrition');
+const { hasEmailProvider, deliverEmail } = require('../services/mailer');
 
 const router = express.Router();
 
@@ -238,65 +238,10 @@ router.post('/login', async (req, res) => {
 });
 
 async function deliverOtpEmail(toEmail, code) {
-  const subject = 'Your Healthify Calorie Core Login OTP';
+  const subject = 'Your NutriPulse Login OTP';
   const text = `Your one-time verification code is ${code}. It expires in 10 minutes.`;
-  const html = `<div style="font-family:sans-serif;padding:16px"><h2>Healthify Calorie Core</h2><p>Your login verification code is:</p><div style="font-size:28px;font-weight:bold;letter-spacing:4px;margin:16px 0">${code}</div><p>This code expires in 10 minutes.</p></div>`;
-
-  if (config.resendApiKey) {
-    const r = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${config.resendApiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        from: config.smtpFrom || 'Healthify Calorie Core <onboarding@resend.dev>',
-        to: [toEmail],
-        subject,
-        text,
-        html,
-      }),
-    });
-    if (!r.ok) {
-      throw new Error(`Resend failed (${r.status}): ${await r.text()}`);
-    }
-    return 'resend';
-  }
-
-  if (config.brevoApiKey) {
-    const r = await fetch('https://api.brevo.com/v3/smtp/email', {
-      method: 'POST',
-      headers: {
-        'api-key': config.brevoApiKey,
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
-      body: JSON.stringify({
-        sender: { name: 'Healthify Calorie Core', email: config.smtpFrom },
-        to: [{ email: toEmail }],
-        subject,
-        textContent: text,
-        htmlContent: html,
-      }),
-    });
-    if (!r.ok) {
-      throw new Error(`Brevo failed (${r.status}): ${await r.text()}`);
-    }
-    return 'brevo';
-  }
-
-  if (config.smtpUser && config.smtpPass) {
-    const transporter = nodemailer.createTransport({
-      host: config.smtpHost,
-      port: config.smtpPort,
-      secure: config.smtpPort === 465,
-      auth: { user: config.smtpUser, pass: config.smtpPass },
-    });
-    await transporter.sendMail({ from: config.smtpFrom, to: toEmail, subject, text, html });
-    return 'smtp';
-  }
-
-  return null;
+  const html = `<div style="font-family:sans-serif;padding:16px"><h2>NutriPulse</h2><p>Your login verification code is:</p><div style="font-size:28px;font-weight:bold;letter-spacing:4px;margin:16px 0">${code}</div><p>This code expires in 10 minutes.</p></div>`;
+  return deliverEmail({ to: toEmail, subject, text, html });
 }
 
 router.post('/otp/send', async (req, res) => {
@@ -310,8 +255,7 @@ router.post('/otp/send', async (req, res) => {
 
   appDb.prepare('INSERT INTO otp_codes (identifier, code, expires_at) VALUES (?, ?, ?)').run(identifier, code, expiresAt);
 
-  const hasEmailProvider = Boolean(config.resendApiKey || config.brevoApiKey || (config.smtpUser && config.smtpPass));
-  if (hasEmailProvider && identifier.includes('@')) {
+  if (hasEmailProvider() && identifier.includes('@')) {
     try {
       const provider = await deliverOtpEmail(identifier, code);
       return res.json({
@@ -619,6 +563,13 @@ router.post('/admin/sync-firestore', requireAdminSecret, async (_req, res) => {
   }
   const result = await firestoreSync.backfillAllToFirestore();
   return res.json({ ok: true, ...result, status: firestoreSync.getStatus() });
+});
+
+router.get('/admin/food-requests', requireAdminSecret, (_req, res) => {
+  const rows = appDb
+    .prepare('SELECT * FROM food_requests ORDER BY id DESC LIMIT 200')
+    .all();
+  return res.json({ count: rows.length, requests: rows });
 });
 
 module.exports = router;

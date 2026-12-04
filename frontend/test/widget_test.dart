@@ -10,6 +10,7 @@ import 'package:healthify_calorie_app/models/models.dart';
 import 'package:healthify_calorie_app/screens/calculator_tab.dart';
 import 'package:healthify_calorie_app/screens/home_screen.dart';
 import 'package:healthify_calorie_app/screens/onboarding_screen.dart';
+import 'package:healthify_calorie_app/screens/workouts_tab.dart';
 import 'package:healthify_calorie_app/services/api_client.dart';
 import 'package:healthify_calorie_app/services/barcode_image_reader.dart';
 import 'package:healthify_calorie_app/theme/app_theme.dart';
@@ -482,15 +483,14 @@ void main() {
     expect(BarcodeImageReader.decodeFromRgba(renderBits(ean8Bits), ean8Bits.length * 3, 60), '96385074');
   });
 
-  testWidgets('missing packaged barcode opens non-AI add nutrition dialog and saves scaled values', (tester) async {
-    Map<String, dynamic>? registeredBody;
+  testWidgets('missing barcode opens email request dialog instead of adding product', (tester) async {
+    Map<String, dynamic>? requestBody;
+    var registerCalled = false;
     var geminiCalled = false;
 
     final mockApi = ApiClient(
       client: MockClient((req) async {
-        if (req.url.host.contains('googleapis.com')) {
-          geminiCalled = true;
-        }
+        if (req.url.host.contains('googleapis.com')) geminiCalled = true;
         final p = req.url.path;
         if (p.endsWith('/foods/recent') || p.endsWith('/foods/search')) {
           return http.Response(jsonEncode({'foods': []}), 200);
@@ -498,39 +498,17 @@ void main() {
         if (p.endsWith('/foods/barcode/8901234567890')) {
           return http.Response(jsonEncode({'error': 'Not found'}), 404);
         }
-        if (p.endsWith('/foods/barcode/register') && req.method == 'POST') {
-          registeredBody = jsonDecode(req.body) as Map<String, dynamic>;
+        if (p.endsWith('/foods/barcode/register')) {
+          registerCalled = true;
+        }
+        if (p.endsWith('/foods/request') && req.method == 'POST') {
+          requestBody = jsonDecode(req.body) as Map<String, dynamic>;
           return http.Response(
             jsonEncode({
-              'food': {
-                'food_id': 9001,
-                'is_custom_food': false,
-                'food_name': registeredBody!['food_name'],
-                'food_category': 'S',
-                'calories_per_100g': registeredBody!['calories_per_100g'],
-                'protein_per_100g': registeredBody!['protein_per_100g'],
-                'carbs_per_100g': registeredBody!['carbs_per_100g'],
-                'fats_per_100g': registeredBody!['fats_per_100g'],
-                'fibre_per_100g': registeredBody!['fibre_per_100g'],
-                'default_measure': {
-                  'measure_id': 90011,
-                  'food_id': 9001,
-                  'measure_name': registeredBody!['measure_name'],
-                  'measure_weight': registeredBody!['measure_weight'],
-                },
-                'measures': [
-                  {
-                    'measure_id': 90011,
-                    'food_id': 9001,
-                    'measure_name': registeredBody!['measure_name'],
-                    'measure_weight': registeredBody!['measure_weight'],
-                  },
-                ],
-                'pfcf': {
-                  'percentages': {'protein': 12.0, 'fats': 20.0, 'carbs': 68.0, 'fibre': 5.0},
-                  'balance': {'protein': 'MED', 'fats': 'LOW', 'carbs': 'HIGH', 'fibre': 'LOW'},
-                },
-              },
+              'ok': true,
+              'delivery': 'saved_in_db',
+              'owner_email': 'rohansagar005@gmail.com',
+              'request': {'id': 1, ...requestBody!},
             }),
             201,
           );
@@ -553,7 +531,6 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Tap Barcode Lookup icon in CalculatorTab
     await tester.tap(find.byIcon(Icons.qr_code_scanner));
     await tester.pumpAndSettle();
 
@@ -562,33 +539,117 @@ void main() {
     await tester.tap(find.text('Lookup'));
     await tester.pumpAndSettle();
 
-    // User-friendly dialog opens without calling Gemini AI
+    // Opens Request Missing Food dialog instead of self-add form
     expect(geminiCalled, isFalse);
-    expect(find.text('New Packaged Food'), findsOneWidget);
-    expect(find.text('From Photo'), findsOneWidget);
+    expect(registerCalled, isFalse);
+    expect(find.text('Request Missing Food'), findsOneWidget);
+    expect(find.text('New Packaged Food'), findsNothing);
 
-    await tester.enterText(find.widgetWithText(TextField, 'Product Name *'), 'True Elements Muesli');
-    await tester.enterText(find.widgetWithText(TextField, 'Serving Weight (g)'), '50');
-    await tester.tap(find.text('Per Serving'));
-    await tester.pump();
-    await tester.enterText(find.widgetWithText(TextField, 'Calories (kcal) *'), '200');
-    await tester.enterText(find.widgetWithText(TextField, 'Protein (g)'), '6');
-    await tester.enterText(find.widgetWithText(TextField, 'Carbs (g)'), '30');
-    await tester.enterText(find.widgetWithText(TextField, 'Fats (g)'), '4');
+    await tester.enterText(find.widgetWithText(TextField, 'Food / Product Name *'), 'Haldiram Ratlami Sev');
+    await tester.enterText(find.widgetWithText(TextField, 'Brand (optional)'), 'Haldiram');
+    await tester.enterText(find.widgetWithText(TextField, 'Pack / Weight (optional)'), '40g');
 
-    final saveBtn = find.text('Save & Log');
-    await tester.ensureVisible(saveBtn);
-    await tester.tap(saveBtn);
+    final sendBtn = find.text('Send Request');
+    await tester.ensureVisible(sendBtn);
+    await tester.tap(sendBtn);
     await tester.pumpAndSettle();
 
     expect(geminiCalled, isFalse);
-    expect(registeredBody, isNotNull);
-    expect(registeredBody!['barcode'], '8901234567890');
-    expect(registeredBody!['food_name'], 'True Elements Muesli');
-    expect(registeredBody!['source'], 'user_contributed');
-    expect(registeredBody!['calories_per_100g'], 400.0);
-    expect(registeredBody!['protein_per_100g'], 12.0);
-    expect(find.byType(FoodCalculatorSheet), findsOneWidget);
+    expect(registerCalled, isFalse);
+    expect(requestBody, isNotNull);
+    expect(requestBody!['food_name'], 'Haldiram Ratlami Sev');
+    expect(requestBody!['barcode'], '8901234567890');
+    expect(requestBody!['brand'], 'Haldiram');
+  });
+
+  testWidgets('WorkoutsTab displays step guide hint and opens step-by-step form sheet', (tester) async {
+    const user = UserProfile(
+      id: 1,
+      name: 'Test User',
+      email: 'test@example.com',
+      gender: 'male',
+      age: 28,
+      heightCm: 175,
+      weightKg: 70,
+      targetWeightKg: 65,
+      activityLevel: 'moderate',
+      goalType: 'lose',
+      bmr: 1650,
+      tdee: 2550,
+      dailyCalorieBudget: 2050,
+      proteinBudgetG: 102,
+      carbsBudgetG: 256,
+      fatsBudgetG: 68,
+      fibreBudgetG: 29,
+      waterGoalMl: 2500,
+      stepsGoal: 8000,
+      sleepGoalHours: 8,
+      mealBudgets: [],
+    );
+    final api = ApiClient(
+      client: MockClient((req) async {
+        final p = req.url.path;
+        if (p.endsWith('/workouts/splits')) {
+          return http.Response(
+            jsonEncode({
+              'splits': [
+                {
+                  'key': 'push',
+                  'title': 'Push',
+                  'subtitle': 'Chest, Shoulders & Triceps',
+                  'target_muscles': ['Chest'],
+                  'total_duration_mins': 15,
+                  'total_estimated_calories': 90,
+                  'exercises': [
+                    {
+                      'workout_id': 608,
+                      'name': 'Barbell Bench press',
+                      'sets': 4,
+                      'reps': 10,
+                      'duration_mins': 15,
+                      'note': 'Flat compound press',
+                      'estimated_calories_burned': 90,
+                      'steps': [
+                        'Lie flat on bench with eyes under bar.',
+                        'Lower bar cleanly to mid-chest.',
+                        'Press back up smoothly to lockout.',
+                      ],
+                    },
+                  ],
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        if (p.endsWith('/workouts/search')) {
+          return http.Response(jsonEncode({'items': []}), 200);
+        }
+        return http.Response(jsonEncode({'items': []}), 200);
+      }),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: WorkoutsTab(
+            api: api,
+            user: user,
+            selectedDate: '2026-12-04',
+            workoutLogs: const [],
+            onWorkoutChanged: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Tap for step guide →'), findsOneWidget);
+    await tester.tap(find.text('Barbell Bench press'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Step-by-Step Form Guide'), findsOneWidget);
+    expect(find.text('Lower bar cleanly to mid-chest.'), findsOneWidget);
   });
 
   test('ApiClient.ocrNutritionLabel posts base64 image without calling Gemini', () async {
