@@ -135,6 +135,11 @@ class ThemeController extends ChangeNotifier {
     await prefs.setString('theme_mode', val);
   }
 
+  static Color _contrastOn(Color bg) =>
+      ThemeData.estimateBrightnessForColor(bg) == Brightness.dark
+          ? Colors.white
+          : MensuraTokens.inkDarker;
+
   ThemeData buildTheme(Brightness brightness) {
     final isDark = brightness == Brightness.dark;
     final isMensura = _preset == AppThemePreset.mensura;
@@ -185,6 +190,12 @@ class ThemeController extends ChangeNotifier {
             outlineVariant: borderColor,
           )
         : baseScheme.copyWith(
+            primary: _preset.primary,
+            onPrimary: _contrastOn(_preset.primary),
+            secondary: _preset.accent,
+            onSecondary: _contrastOn(_preset.accent),
+            onPrimaryContainer: _contrastOn(baseScheme.primaryContainer),
+            onSecondaryContainer: _contrastOn(baseScheme.secondaryContainer),
             surface: cardColor,
             surfaceContainerLowest: isDark ? const Color(0xFF101010) : Colors.white,
             surfaceContainer: mutedSurface,
@@ -196,9 +207,7 @@ class ThemeController extends ChangeNotifier {
     final primaryActionBg = isMensura
         ? (isDark ? const Color(0xFFF3F3F3) : MensuraTokens.inkDarker)
         : _preset.primary;
-    final primaryActionFg = isMensura
-        ? (isDark ? MensuraTokens.inkDarker : Colors.white)
-        : Colors.white;
+    final primaryActionFg = _contrastOn(primaryActionBg);
 
     return ThemeData(
       useMaterial3: true,
@@ -251,19 +260,35 @@ class ThemeController extends ChangeNotifier {
         ),
       ),
       chipTheme: ChipThemeData(
+        color: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) {
+            return primaryActionBg;
+          }
+          return mutedSurface;
+        }),
         backgroundColor: mutedSurface,
-        selectedColor: scheme.primary,
-        secondarySelectedColor: scheme.primary,
-        side: BorderSide(color: borderColor),
-        labelStyle: TextStyle(
-          fontSize: 12,
-          fontWeight: FontWeight.w600,
-          color: scheme.onSurface,
+        selectedColor: primaryActionBg,
+        secondarySelectedColor: primaryActionBg,
+        checkmarkColor: primaryActionFg,
+        iconTheme: IconThemeData(
+          size: 17,
+          color: scheme.onSurfaceVariant,
         ),
+        side: borderColor == Colors.transparent
+            ? BorderSide.none
+            : BorderSide(color: borderColor),
+        labelStyle: WidgetStateTextStyle.resolveWith((states) {
+          final isSelected = states.contains(WidgetState.selected);
+          return TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            color: isSelected ? primaryActionFg : scheme.onSurface,
+          );
+        }),
         secondaryLabelStyle: TextStyle(
           fontSize: 12,
           fontWeight: FontWeight.w600,
-          color: scheme.onPrimary,
+          color: primaryActionFg,
         ),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
       ),
@@ -281,11 +306,49 @@ class ThemeController extends ChangeNotifier {
             }
             return scheme.onSurface;
           }),
+          iconColor: WidgetStateProperty.resolveWith((states) {
+            if (states.contains(WidgetState.selected)) {
+              return primaryActionFg;
+            }
+            return scheme.onSurface;
+          }),
           side: WidgetStatePropertyAll(BorderSide(color: borderColor)),
           shape: WidgetStatePropertyAll(
             RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
           ),
         ),
+      ),
+      checkboxTheme: CheckboxThemeData(
+        checkColor: WidgetStatePropertyAll(primaryActionFg),
+        fillColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) {
+            return primaryActionBg;
+          }
+          return Colors.transparent;
+        }),
+        side: BorderSide(color: scheme.outline, width: 1.6),
+      ),
+      radioTheme: RadioThemeData(
+        fillColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) {
+            return primaryActionBg;
+          }
+          return scheme.outline;
+        }),
+      ),
+      switchTheme: SwitchThemeData(
+        thumbColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) {
+            return primaryActionFg;
+          }
+          return scheme.onSurfaceVariant;
+        }),
+        trackColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) {
+            return primaryActionBg;
+          }
+          return mutedSurface;
+        }),
       ),
       navigationBarTheme: NavigationBarThemeData(
         height: 70,

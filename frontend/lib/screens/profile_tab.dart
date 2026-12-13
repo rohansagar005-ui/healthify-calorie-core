@@ -393,10 +393,21 @@ class _ProfileTabState extends State<ProfileTab> {
                 children: AppThemePreset.values
                     .map(
                       (preset) => ChoiceChip(
-                        avatar: CircleAvatar(
-                          backgroundColor: preset.primary,
-                          radius: 9,
+                        avatar: Container(
+                          width: 18,
+                          height: 18,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: preset.primary,
+                            border: Border.all(
+                              color: tc.preset == preset
+                                  ? cs.onPrimary
+                                  : cs.outlineVariant,
+                              width: 1.5,
+                            ),
+                          ),
                         ),
+                        checkmarkColor: cs.onPrimary,
                         label: Text(preset.label),
                         selected: tc.preset == preset,
                         onSelected: (_) => tc.setPreset(preset),

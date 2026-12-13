@@ -628,14 +628,20 @@ class _WorkoutsTabState extends State<WorkoutsTab> {
           child: Row(
             children: _splits.map((s) {
               final isDefault = s.key == _defaultSplitKey;
+              final isSelected = _selectedSplitKey == s.key;
               return Padding(
                 padding: const EdgeInsets.only(right: 8),
                 child: ChoiceChip(
                   avatar: isDefault
-                      ? Icon(Icons.verified_rounded, size: 15, color: cs.primary)
+                      ? Icon(
+                          Icons.verified_rounded,
+                          size: 15,
+                          color: isSelected ? cs.onPrimary : cs.primary,
+                        )
                       : null,
+                  checkmarkColor: cs.onPrimary,
                   label: Text(s.title),
-                  selected: _selectedSplitKey == s.key,
+                  selected: isSelected,
                   onSelected: (_) => setState(() => _selectedSplitKey = s.key),
                 ),
               );

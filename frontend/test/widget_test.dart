@@ -339,18 +339,27 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    // Simplified 4-tab bottom bar + center Scan Your Meal + VitalArc Home title + top-right date button
+    // Simplified 4-tab bottom bar (Home, Trackers | center food button | Workouts, Profile) + VitalArc title + top-right date button
     expect(find.text('VitalArc'), findsOneWidget);
     expect(find.text('Home'), findsOneWidget);
-    expect(find.text('Workouts'), findsOneWidget);
+    expect(find.text('Trackers'), findsOneWidget);
     expect(find.byTooltip('Scan Your Meal'), findsOneWidget);
     expect(find.text('Scan Your Meal'), findsNothing);
-    expect(find.text('Trackers'), findsOneWidget);
+    expect(find.text('Workouts'), findsOneWidget);
     expect(find.text('Profile'), findsOneWidget);
     expect(find.byTooltip('Change Date'), findsOneWidget);
     expect(find.byIcon(Icons.refresh), findsNothing);
     expect(find.byTooltip('Toggle Light/Dark'), findsNothing);
     expect(find.byType(NavigationRail), findsNothing);
+    // Trackers sits to the left of center; Workouts sits to the right of center
+    expect(
+      tester.getCenter(find.text('Trackers').last).dx,
+      lessThan(tester.getCenter(find.byTooltip('Scan Your Meal')).dx),
+    );
+    expect(
+      tester.getCenter(find.byTooltip('Scan Your Meal')).dx,
+      lessThan(tester.getCenter(find.text('Workouts').last).dx),
+    );
 
     await tester.scrollUntilVisible(
       find.text('Daily Micronutrients'),
@@ -359,9 +368,18 @@ void main() {
     );
     expect(find.text('Daily Micronutrients'), findsOneWidget);
 
-    // Switch to Foods & Scan via center circular button -> verify recent header, unwrapped food name, and Snap Photo
+    // Switch to Foods Screen 1 (Meals overview) via center fruit button -> verify Breakfast..Dinner -> tap Breakfast -> Screen 2
     await tester.tap(find.byTooltip('Scan Your Meal'));
     await tester.pumpAndSettle();
+    expect(find.text('Breakfast'), findsOneWidget);
+    expect(find.text('Morning Snack'), findsOneWidget);
+    expect(find.text('Lunch'), findsOneWidget);
+    expect(find.text('Evening Snack'), findsOneWidget);
+    expect(find.text('Dinner'), findsOneWidget);
+
+    await tester.tap(find.text('Breakfast'));
+    await tester.pumpAndSettle();
+    expect(find.text('Add to Breakfast'), findsOneWidget);
     expect(find.text('Recent & Suggested Foods'), findsOneWidget);
     final longFoodFinder = find.text('Home Made High Protein Paneer Tikka Masala With Jeera Brown Rice');
     expect(longFoodFinder, findsOneWidget);
@@ -394,7 +412,7 @@ void main() {
       expect(find.text(splitLabel), findsOneWidget);
     }
 
-    // Switch to Profile -> verify Light/Dark mode setting lives in Profile
+    // Switch to Profile -> verify Light/Dark mode & Theme presets live in Profile, and center button + chip contrasts hold
     await tester.tap(find.text('Profile').last);
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
@@ -404,11 +422,36 @@ void main() {
     );
     expect(find.text('Design & Themes'), findsOneWidget);
 
-    // Web/Desktop viewport (1280x800) -> NavigationRail
+    // Web/Desktop viewport (1280x800) -> NavigationRail (Trackers before Workouts)
     tester.view.physicalSize = const Size(1280, 800);
     await tester.pumpAndSettle();
     expect(find.byType(NavigationRail), findsOneWidget);
     expect(find.byTooltip('Scan Your Meal'), findsNothing);
+    expect(
+      tester.getCenter(find.text('Trackers').last).dy,
+      lessThan(tester.getCenter(find.text('Workouts').last).dy),
+    );
+  });
+
+  test('ThemeController guarantees readable contrast on selected chips, checkboxes, and segments in light & dark modes', () {
+    final tc = ThemeController();
+    for (final preset in AppThemePreset.values) {
+      tc.setPreset(preset);
+      for (final b in [Brightness.light, Brightness.dark]) {
+        final theme = tc.buildTheme(b);
+        final selectedBg = theme.chipTheme.color!.resolve({WidgetState.selected})!;
+        final selectedFg = (theme.chipTheme.labelStyle! as WidgetStateTextStyle)
+            .resolve({WidgetState.selected})
+            .color;
+        expect(selectedFg, isNotNull);
+        expect(selectedFg, isNot(selectedBg));
+        expect(theme.chipTheme.checkmarkColor, isNot(selectedBg));
+        expect(theme.checkboxTheme.checkColor?.resolve({WidgetState.selected}), isNot(theme.checkboxTheme.fillColor?.resolve({WidgetState.selected})));
+        final segBg = theme.segmentedButtonTheme.style!.backgroundColor!.resolve({WidgetState.selected})!;
+        final segFg = theme.segmentedButtonTheme.style!.foregroundColor!.resolve({WidgetState.selected})!;
+        expect(segFg, isNot(segBg));
+      }
+    }
   });
 
   testWidgets('OnboardingScreen asks new user for goal, height, weight and goal weight', (tester) async {
@@ -616,6 +659,9 @@ void main() {
         ),
       ),
     );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Breakfast'));
     await tester.pumpAndSettle();
 
     await tester.tap(find.byIcon(Icons.qr_code_scanner));

@@ -18,8 +18,14 @@ class CalculatorTab extends StatefulWidget {
   final String initialMealType;
   final String selectedDate;
   final int snapTrigger;
+  final DailySummary? summary;
+  final bool loadingSummary;
+  final Future<void> Function()? onRefresh;
   final VoidCallback? onBackToToday;
   final VoidCallback onFoodLogged;
+  final Future<void> Function(FoodLogEntry entry, double newQty)? onUpdateQuantity;
+  final Future<void> Function(int entryId)? onDeleteEntry;
+  final bool initialShowAddScreen;
 
   const CalculatorTab({
     super.key,
@@ -27,8 +33,14 @@ class CalculatorTab extends StatefulWidget {
     required this.initialMealType,
     required this.selectedDate,
     this.snapTrigger = 0,
+    this.summary,
+    this.loadingSummary = false,
+    this.onRefresh,
     this.onBackToToday,
     required this.onFoodLogged,
+    this.onUpdateQuantity,
+    this.onDeleteEntry,
+    this.initialShowAddScreen = false,
   });
 
   @override
@@ -36,6 +48,14 @@ class CalculatorTab extends StatefulWidget {
 }
 
 class _CalculatorTabState extends State<CalculatorTab> {
+  static const List<({String type, String title, IconData icon})> _mealSlots = [
+    (type: 'B', title: 'Breakfast', icon: Icons.wb_sunny_outlined),
+    (type: 'SM', title: 'Morning Snack', icon: Icons.local_cafe_outlined),
+    (type: 'L', title: 'Lunch', icon: Icons.restaurant_menu_rounded),
+    (type: 'S', title: 'Evening Snack', icon: Icons.bakery_dining_outlined),
+    (type: 'D', title: 'Dinner', icon: Icons.nights_stay_outlined),
+  ];
+
   final _searchCtrl = TextEditingController();
   final _snapHintCtrl = TextEditingController();
   final ImagePicker _picker = ImagePicker();
@@ -51,6 +71,7 @@ class _CalculatorTabState extends State<CalculatorTab> {
   bool _hasMore = true;
   int _offset = 0;
   _FoodsSection _section = _FoodsSection.search;
+  late bool _addingMode;
   String? _error;
   String _category = '';
   bool _includeGlobal = true;
@@ -68,6 +89,7 @@ class _CalculatorTabState extends State<CalculatorTab> {
   void initState() {
     super.initState();
     _mealType = widget.initialMealType;
+    _addingMode = widget.initialShowAddScreen || widget.snapTrigger > 0;
     if (widget.snapTrigger > 0) {
       _section = _FoodsSection.snap;
     }
@@ -117,7 +139,10 @@ class _CalculatorTabState extends State<CalculatorTab> {
       _runSearch(_searchCtrl.text);
     }
     if (oldWidget.snapTrigger != widget.snapTrigger && widget.snapTrigger > 0) {
-      setState(() => _section = _FoodsSection.snap);
+      setState(() {
+        _addingMode = true;
+        _section = _FoodsSection.snap;
+      });
     }
   }
 
@@ -447,6 +472,7 @@ class _CalculatorTabState extends State<CalculatorTab> {
     );
     if (logged == true && mounted) {
       await _recordRecentFood(food);
+      setState(() => _addingMode = false);
       widget.onFoodLogged();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -640,11 +666,349 @@ class _CalculatorTabState extends State<CalculatorTab> {
     }
   }
 
+  String _mealTitle(String mealType) {
+    for (final s in _mealSlots) {
+      if (s.type == mealType) return s.title;
+    }
+    return 'Meal';
+  }
+
+  void _openAddForMeal(String mealType) {
+    setState(() {
+      _mealType = mealType;
+      _addingMode = true;
+    });
+    _runSearch(_searchCtrl.text);
+  }
+
+  Future<void> _promptEditQty(BuildContext context, FoodLogEntry entry) async {
+    if (widget.onUpdateQuantity == null) return;
+    final ctrl = TextEditingController(
+      text: entry.quantity == entry.quantity.roundToDouble()
+          ? entry.quantity.toInt().toString()
+          : entry.quantity.toString(),
+    );
+    final result = await showDialog<double>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Edit ${entry.foodName}'),
+        content: TextField(
+          controller: ctrl,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          decoration: InputDecoration(labelText: 'Quantity (${entry.measureName})'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () {
+              final val = double.tryParse(ctrl.text);
+              if (val != null && val > 0) Navigator.pop(ctx, val);
+            },
+            child: const Text('Update'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (result != null) {
+      await widget.onUpdateQuantity!(entry, result);
+    }
+  }
+
+  Widget _buildMealsOverview(ColorScheme cs, bool isDark, bool isPastDay) {
+    final data = widget.summary;
+    final mealsByType = <String, MealSection>{
+      for (final m in data?.meals ?? const <MealSection>[]) m.mealType: m,
+    };
+    final eatenCal = data?.consumedCalories ?? 0;
+    final budgetCal = data?.budgetCalories ?? 0;
+
+    return RefreshIndicator(
+      onRefresh: () async {
+        if (widget.onRefresh != null) {
+          await widget.onRefresh!();
+        }
+      },
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 110),
+        children: [
+          if (isPastDay) ...[
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: cs.secondaryContainer.withValues(alpha: 0.55),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.auto_awesome, size: 15, color: cs.primary),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'Logging foods for past date: ${widget.selectedDate}',
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                  if (widget.onBackToToday != null)
+                    TextButton(
+                      style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                      onPressed: widget.onBackToToday,
+                      child: const Text('Today'),
+                    ),
+                ],
+              ),
+            ),
+          ],
+          MensuraCard(
+            radius: 18,
+            padding: const EdgeInsets.all(16),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Daily Meals (${widget.selectedDate})',
+                        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        data == null
+                            ? (widget.loadingSummary ? 'Loading meals...' : 'Tap any meal below to log food')
+                            : 'P ${data.consumedProtein.round()}g · C ${data.consumedCarbs.round()}g · F ${data.consumedFats.round()}g',
+                        style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Text(
+                  budgetCal > 0
+                      ? '${eatenCal.round()} / $budgetCal kcal'
+                      : '${eatenCal.round()} kcal',
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                    color: cs.primary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+          for (final slot in _mealSlots) ...[
+            Builder(
+              builder: (context) {
+                final group = mealsByType[slot.type];
+                final entries = group?.entries ?? const <FoodLogEntry>[];
+                final cal = group?.caloriesConsumed ?? 0.0;
+                final budget = group?.calorieBudget ?? 0;
+                final overMeal = budget > 0 && cal > budget;
+
+                return MensuraCard(
+                  margin: const EdgeInsets.only(bottom: 12),
+                  radius: 20,
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      InkWell(
+                        borderRadius: BorderRadius.circular(14),
+                        onTap: () => _openAddForMeal(slot.type),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 42,
+                              height: 42,
+                              decoration: BoxDecoration(
+                                color: isDark
+                                    ? MensuraTokens.surfaceMutedDark
+                                    : MensuraTokens.surfaceMutedLight,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: isDark
+                                      ? MensuraTokens.borderDark
+                                      : MensuraTokens.borderLight,
+                                ),
+                              ),
+                              child: Icon(slot.icon, size: 19, color: cs.onSurface),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    slot.title,
+                                    style: const TextStyle(
+                                      fontSize: 15.5,
+                                      fontWeight: FontWeight.w600,
+                                      letterSpacing: -0.3,
+                                    ),
+                                  ),
+                                  Text(
+                                    budget > 0
+                                        ? '${cal.toStringAsFixed(0)} / $budget kcal'
+                                        : '${cal.toStringAsFixed(0)} kcal',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w500,
+                                      color: overMeal ? cs.error : cs.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                              decoration: BoxDecoration(
+                                color: isDark
+                                    ? MensuraTokens.surfaceMutedDark
+                                    : MensuraTokens.surfaceMutedLight,
+                                borderRadius: BorderRadius.circular(20),
+                                border: Border.all(
+                                  color: isDark
+                                      ? MensuraTokens.borderDark
+                                      : MensuraTokens.borderLight,
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.add, size: 15, color: cs.primary),
+                                  const SizedBox(width: 3),
+                                  Text(
+                                    'Add',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                      color: cs.primary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      const MensuraDashedDivider(),
+                      if (entries.isEmpty)
+                        InkWell(
+                          borderRadius: BorderRadius.circular(10),
+                          onTap: () => _openAddForMeal(slot.type),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 10),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    'Tap to add foods to ${slot.title}',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: cs.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ),
+                                Icon(Icons.chevron_right, size: 18, color: cs.onSurfaceVariant),
+                              ],
+                            ),
+                          ),
+                        )
+                      else ...[
+                        const SizedBox(height: 6),
+                        for (final e in entries)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 5),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.center,
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        e.foodName,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w600,
+                                          fontSize: 13.5,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        '${e.quantity} ${e.measureName} (${(e.quantity * e.measureWeight).toStringAsFixed(0)}g) · P ${e.protein.toStringAsFixed(1)}g',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          color: cs.onSurfaceVariant,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  '${e.calories.toStringAsFixed(0)} kcal',
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 12.5,
+                                  ),
+                                ),
+                                if (widget.onUpdateQuantity != null ||
+                                    widget.onDeleteEntry != null)
+                                  PopupMenuButton<String>(
+                                    padding: EdgeInsets.zero,
+                                    onSelected: (action) {
+                                      if (action == 'edit') {
+                                        _promptEditQty(context, e);
+                                      }
+                                      if (action == 'delete' &&
+                                          widget.onDeleteEntry != null) {
+                                        widget.onDeleteEntry!(e.id);
+                                      }
+                                    },
+                                    itemBuilder: (_) => [
+                                      if (widget.onUpdateQuantity != null)
+                                        const PopupMenuItem(
+                                          value: 'edit',
+                                          child: Text('Edit quantity'),
+                                        ),
+                                      if (widget.onDeleteEntry != null)
+                                        const PopupMenuItem(
+                                          value: 'delete',
+                                          child: Text('Delete'),
+                                        ),
+                                    ],
+                                  ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ],
+                  ),
+                );
+              },
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final todayIso = DateTime.now().toIso8601String().substring(0, 10);
     final isPastDay = widget.selectedDate != todayIso;
+
+    if (!_addingMode) {
+      return _buildMealsOverview(cs, isDark, isPastDay);
+    }
 
     return Column(
       children: [
@@ -652,6 +1016,53 @@ class _CalculatorTabState extends State<CalculatorTab> {
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
           child: Column(
             children: [
+              Row(
+                children: [
+                  MensuraBackButton(
+                    size: 42,
+                    onPressed: () => setState(() => _addingMode = false),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      'Add to ${_mealTitle(_mealType)}',
+                      style: const TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  DropdownButtonHideUnderline(
+                    child: DropdownButton<String>(
+                      value: _mealType,
+                      isDense: true,
+                      borderRadius: BorderRadius.circular(12),
+                      items: _mealSlots
+                          .map(
+                            (s) => DropdownMenuItem(
+                              value: s.type,
+                              child: Text(
+                                s.title,
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: (v) {
+                        if (v != null && v != _mealType) {
+                          setState(() => _mealType = v);
+                          _runSearch(_searchCtrl.text);
+                        }
+                      },
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
               if (isPastDay) ...[
                 Container(
                   width: double.infinity,
@@ -663,7 +1074,7 @@ class _CalculatorTabState extends State<CalculatorTab> {
                   ),
                   child: Row(
                     children: [
-                      Icon(Icons.auto_awesome, size: 15, color: cs.secondary),
+                      Icon(Icons.auto_awesome, size: 15, color: cs.primary),
                       const SizedBox(width: 6),
                       Expanded(
                         child: Text(
@@ -696,7 +1107,14 @@ class _CalculatorTabState extends State<CalculatorTab> {
                         Padding(
                           padding: const EdgeInsets.only(right: 8),
                           child: ChoiceChip(
-                            avatar: Icon(seg.$3, size: 17),
+                            avatar: Icon(
+                              seg.$3,
+                              size: 17,
+                              color: _section == seg.$1
+                                  ? cs.onPrimary
+                                  : cs.onSurfaceVariant,
+                            ),
+                            checkmarkColor: cs.onPrimary,
                             label: Text(seg.$2),
                             selected: _section == seg.$1,
                             onSelected: (_) {
@@ -1094,6 +1512,7 @@ class _CalculatorTabState extends State<CalculatorTab> {
                     );
                   }
                   if (mounted) {
+                    setState(() => _addingMode = false);
                     widget.onFoodLogged();
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(
@@ -1194,6 +1613,9 @@ class _CalculatorTabState extends State<CalculatorTab> {
                       diaryDate: widget.selectedDate,
                       mealType: _mealType,
                     );
+                    if (mounted) {
+                      setState(() => _addingMode = false);
+                    }
                     widget.onFoodLogged();
                   },
                   child: const Text('Log All'),
