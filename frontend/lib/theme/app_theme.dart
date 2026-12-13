@@ -277,20 +277,31 @@ class ThemeController extends ChangeNotifier {
         side: borderColor == Colors.transparent
             ? BorderSide.none
             : BorderSide(color: borderColor),
-        labelStyle: WidgetStateTextStyle.resolveWith((states) {
-          final isSelected = states.contains(WidgetState.selected);
-          return TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-            color: isSelected ? primaryActionFg : scheme.onSurface,
-          );
-        }),
+        labelStyle: TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+          color: WidgetStateColor.resolveWith((states) {
+            if (states.contains(WidgetState.disabled)) {
+              return scheme.onSurface.withValues(alpha: 0.38);
+            }
+            if (states.contains(WidgetState.selected)) {
+              return primaryActionFg;
+            }
+            return scheme.onSurface;
+          }),
+        ),
         secondaryLabelStyle: TextStyle(
           fontSize: 12,
           fontWeight: FontWeight.w600,
           color: primaryActionFg,
         ),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      ),
+      snackBarTheme: SnackBarThemeData(
+        backgroundColor: isDark ? const Color(0xFF262626) : MensuraTokens.inkDarker,
+        contentTextStyle: const TextStyle(color: Colors.white, fontSize: 13),
+        actionTextColor: isMensura ? const Color(0xFFE5E5E5) : _preset.accent,
+        behavior: SnackBarBehavior.floating,
       ),
       segmentedButtonTheme: SegmentedButtonThemeData(
         style: ButtonStyle(

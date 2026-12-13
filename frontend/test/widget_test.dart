@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -433,23 +434,101 @@ void main() {
     );
   });
 
-  test('ThemeController guarantees readable contrast on selected chips, checkboxes, and segments in light & dark modes', () {
+  test('ThemeController guarantees readable contrast on selected/unselected chips, checkboxes, and segments in light & dark modes', () {
+    double luminanceDiff(Color a, Color b) =>
+        (a.computeLuminance() - b.computeLuminance()).abs();
+
     final tc = ThemeController();
     for (final preset in AppThemePreset.values) {
       tc.setPreset(preset);
       for (final b in [Brightness.light, Brightness.dark]) {
         final theme = tc.buildTheme(b);
         final selectedBg = theme.chipTheme.color!.resolve({WidgetState.selected})!;
-        final selectedFg = (theme.chipTheme.labelStyle! as WidgetStateTextStyle)
-            .resolve({WidgetState.selected})
-            .color;
+        final unselectedBg = theme.chipTheme.color!.resolve({})!;
+        final selectedFg = WidgetStateProperty.resolveAs<Color?>(
+          theme.chipTheme.labelStyle!.color,
+          {WidgetState.selected},
+        );
+        final unselectedFg = WidgetStateProperty.resolveAs<Color?>(
+          theme.chipTheme.labelStyle!.color,
+          {},
+        );
         expect(selectedFg, isNotNull);
-        expect(selectedFg, isNot(selectedBg));
-        expect(theme.chipTheme.checkmarkColor, isNot(selectedBg));
-        expect(theme.checkboxTheme.checkColor?.resolve({WidgetState.selected}), isNot(theme.checkboxTheme.fillColor?.resolve({WidgetState.selected})));
+        expect(unselectedFg, isNotNull);
+        expect(luminanceDiff(selectedFg!, selectedBg), greaterThan(0.2));
+        expect(luminanceDiff(unselectedFg!, unselectedBg), greaterThan(0.2));
+        expect(luminanceDiff(theme.chipTheme.checkmarkColor!, selectedBg), greaterThan(0.2));
+        final checkFg = theme.checkboxTheme.checkColor?.resolve({WidgetState.selected});
+        final checkBg = theme.checkboxTheme.fillColor?.resolve({WidgetState.selected});
+        expect(luminanceDiff(checkFg!, checkBg!), greaterThan(0.2));
         final segBg = theme.segmentedButtonTheme.style!.backgroundColor!.resolve({WidgetState.selected})!;
         final segFg = theme.segmentedButtonTheme.style!.foregroundColor!.resolve({WidgetState.selected})!;
-        expect(segFg, isNot(segBg));
+        expect(luminanceDiff(segFg, segBg), greaterThan(0.2));
+      }
+    }
+  });
+
+  testWidgets('Light and Dark themes render visible ChoiceChip, FilterChip, Chip, and SegmentedButton text', (tester) async {
+    double luminanceDiff(Color a, Color b) =>
+        (a.computeLuminance() - b.computeLuminance()).abs();
+
+    final tc = ThemeController();
+    for (final preset in [AppThemePreset.mensura, AppThemePreset.emerald]) {
+      await tc.setPreset(preset);
+      for (final b in [Brightness.light, Brightness.dark]) {
+        final theme = tc.buildTheme(b);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: theme,
+            home: Scaffold(
+              body: Column(
+                children: [
+                  ChoiceChip(label: const Text('SelChoice'), selected: true, onSelected: (_) {}),
+                  ChoiceChip(label: const Text('UnselChoice'), selected: false, onSelected: (_) {}),
+                  FilterChip(label: const Text('SelFilter'), selected: true, onSelected: (_) {}),
+                  FilterChip(label: const Text('UnselFilter'), selected: false, onSelected: (_) {}),
+                  const Chip(label: Text('PlainChip')),
+                  SegmentedButton<int>(
+                    segments: const [
+                      ButtonSegment(value: 1, label: Text('SegOne')),
+                      ButtonSegment(value: 2, label: Text('SegTwo')),
+                    ],
+                    selected: const {1},
+                    onSelectionChanged: (_) {},
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final selectedChipBg = theme.chipTheme.color!.resolve({WidgetState.selected})!;
+        final unselectedChipBg = theme.chipTheme.color!.resolve({})!;
+        for (final label in ['SelChoice', 'SelFilter']) {
+          final rp = tester.renderObject<RenderParagraph>(find.text(label));
+          final color = rp.text.style!.color!;
+          expect(
+            luminanceDiff(color, selectedChipBg),
+            greaterThan(0.2),
+            reason: '$label in ${preset.key} $b had color $color on $selectedChipBg',
+          );
+        }
+        for (final label in ['UnselChoice', 'UnselFilter', 'PlainChip']) {
+          final rp = tester.renderObject<RenderParagraph>(find.text(label));
+          final color = rp.text.style!.color!;
+          expect(
+            luminanceDiff(color, unselectedChipBg),
+            greaterThan(0.2),
+            reason: '$label in ${preset.key} $b had color $color on $unselectedChipBg',
+          );
+        }
+        final segSelColor = tester.renderObject<RenderParagraph>(find.text('SegOne')).text.style!.color!;
+        final segSelBg = theme.segmentedButtonTheme.style!.backgroundColor!.resolve({WidgetState.selected})!;
+        expect(luminanceDiff(segSelColor, segSelBg), greaterThan(0.2));
+        final segUnselColor = tester.renderObject<RenderParagraph>(find.text('SegTwo')).text.style!.color!;
+        final segUnselBg = theme.segmentedButtonTheme.style!.backgroundColor!.resolve({})!;
+        expect(luminanceDiff(segUnselColor, segUnselBg), greaterThan(0.2));
       }
     }
   });

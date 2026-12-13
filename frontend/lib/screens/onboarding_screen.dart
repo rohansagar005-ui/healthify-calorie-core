@@ -626,8 +626,10 @@ class _MensuraStepTrack extends StatelessWidget {
             ),
             child: Text(
               '${i + 1}',
-              style: const TextStyle(
-                color: Colors.white,
+              style: TextStyle(
+                color: i <= currentStep
+                    ? Colors.white
+                    : (isDark ? const Color(0xFFB5B5B5) : MensuraTokens.inkBody),
                 fontSize: 12,
                 fontWeight: FontWeight.w600,
               ),
