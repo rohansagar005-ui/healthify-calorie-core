@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
@@ -10,22 +11,77 @@ import 'package:healthify_calorie_app/models/models.dart';
 import 'package:healthify_calorie_app/screens/calculator_tab.dart';
 import 'package:healthify_calorie_app/screens/home_screen.dart';
 import 'package:healthify_calorie_app/screens/onboarding_screen.dart';
+import 'package:healthify_calorie_app/screens/profile_tab.dart';
+import 'package:healthify_calorie_app/screens/trackers_tab.dart';
 import 'package:healthify_calorie_app/screens/workouts_tab.dart';
 import 'package:healthify_calorie_app/services/api_client.dart';
 import 'package:healthify_calorie_app/services/barcode_image_reader.dart';
+import 'package:healthify_calorie_app/services/gamification_engine.dart';
+import 'package:healthify_calorie_app/services/step_counter_service.dart';
 import 'package:healthify_calorie_app/theme/app_theme.dart';
 import 'package:healthify_calorie_app/widgets/calorie_widgets.dart';
+import 'package:healthify_calorie_app/widgets/streak_buddy_3d.dart';
+
+class _FakeStepCounterBridge implements StepCounterBridge {
+  final StreamController<int> _controller = StreamController<int>.broadcast();
+  bool supported;
+  bool hasPermission;
+  StepPermissionState permissionResult;
+  int? currentSteps;
+  bool settingsOpened = false;
+
+  _FakeStepCounterBridge({
+    this.supported = true,
+    this.hasPermission = true,
+    this.permissionResult = StepPermissionState.granted,
+    this.currentSteps = 5000,
+  });
+
+  @override
+  Future<StepSensorStatus> getStatus() async {
+    return StepSensorStatus(
+      supported: supported,
+      hasPermission: hasPermission,
+      sdkInt: 35,
+    );
+  }
+
+  @override
+  Future<StepPermissionState> requestPermission() async {
+    hasPermission = permissionResult == StepPermissionState.granted;
+    return permissionResult;
+  }
+
+  @override
+  Future<bool> openAppSettings() async {
+    settingsOpened = true;
+    return true;
+  }
+
+  @override
+  Future<int?> getCurrentSteps() async => currentSteps;
+
+  @override
+  Stream<int> get stepStream => _controller.stream;
+
+  void emitSteps(int steps) {
+    currentSteps = steps;
+    _controller.add(steps);
+  }
+
+  Future<void> dispose() => _controller.close();
+}
 
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  testWidgets('renders branded NutriPulse auth screen without server switcher UI', (tester) async {
+  testWidgets('renders branded VitalArc auth screen without server switcher UI', (tester) async {
     await tester.pumpWidget(const HealthifyCalorieApp());
     await tester.pumpAndSettle();
 
-    expect(find.text('NutriPulse'), findsOneWidget);
+    expect(find.text('VitalArc'), findsOneWidget);
     expect(find.text('Login'), findsOneWidget);
     expect(find.text('Sign Up'), findsOneWidget);
     expect(find.text('OTP'), findsNothing);
@@ -278,12 +334,18 @@ void main() {
           initialUser: user,
           themeController: tc,
           onLoggedOut: () {},
+          animateBuddy: false,
         ),
       ),
     );
     await tester.pumpAndSettle();
     expect(find.byType(NavigationBar), findsOneWidget);
     expect(find.byType(NavigationRail), findsNothing);
+    await tester.scrollUntilVisible(
+      find.text('Daily Micronutrients'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(find.text('Daily Micronutrients'), findsOneWidget);
 
     // Switch to Foods -> verify complete unwrapped food name, Diet Plan, and Snap Photo
@@ -689,5 +751,427 @@ void main() {
     expect(result['calories'], 140);
     expect(result['protein'], 8.5);
     expect(result['basis'], 'per_serving');
+  });
+
+  test('StepSyncTracker tracks daily delta, device reboot, midnight reset, and manual rebase', () async {
+    final tracker = StepSyncTracker();
+
+    // First reading today preserves existing steps and anchors baseline.
+    final s1 = await tracker.applySensorReading(
+      userId: 7,
+      todayDate: '2026-12-12',
+      sensorSteps: 5000,
+      existingTodaySteps: 400,
+    );
+    expect(s1, 400);
+
+    // User walks 850 steps.
+    final s2 = await tracker.applySensorReading(
+      userId: 7,
+      todayDate: '2026-12-12',
+      sensorSteps: 5850,
+      existingTodaySteps: 400,
+    );
+    expect(s2, 1250);
+
+    // Phone reboots: sensor resets below lastSensor (5850 -> 200).
+    final s3 = await tracker.applySensorReading(
+      userId: 7,
+      todayDate: '2026-12-12',
+      sensorSteps: 200,
+      existingTodaySteps: 1250,
+    );
+    expect(s3, 1450);
+
+    // Manual edit sets total to 3000; next 120 sensor steps add on top.
+    await tracker.rebaseToManualSteps(
+      userId: 7,
+      todayDate: '2026-12-12',
+      manualSteps: 3000,
+      currentSensorSteps: 200,
+    );
+    final s4 = await tracker.applySensorReading(
+      userId: 7,
+      todayDate: '2026-12-12',
+      sensorSteps: 320,
+      existingTodaySteps: 3000,
+    );
+    expect(s4, 3120);
+
+    // Midnight rollover resets baseline for the new day.
+    final nextDay = await tracker.applySensorReading(
+      userId: 7,
+      todayDate: '2026-12-13',
+      sensorSteps: 320,
+      existingTodaySteps: 0,
+    );
+    expect(nextDay, 0);
+  });
+
+  testWidgets('StepCounterController syncs sensor steps and renders active status in TrackersTab', (tester) async {
+    final uploadedSteps = <int>[];
+    final fakeBridge = _FakeStepCounterBridge(
+      supported: true,
+      hasPermission: true,
+      currentSteps: 10000,
+    );
+    final api = ApiClient(
+      client: MockClient((req) async {
+        if (req.url.path.endsWith('/trackers/steps')) {
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          if (body['steps'] != null) {
+            uploadedSteps.add((body['steps'] as num).toInt());
+          }
+          return http.Response(jsonEncode({'steps': {'steps': body['steps'] ?? 0}}), 200);
+        }
+        return http.Response(jsonEncode({'photos': []}), 200);
+      }),
+    );
+
+    final today = DateTime.now().toIso8601String().substring(0, 10);
+    final controller = StepCounterController(
+      api: api,
+      bridge: fakeBridge,
+      todayProvider: () => today,
+    );
+
+    await controller.initialize(userId: 1, existingTodaySteps: 500);
+    expect(controller.isActive, isTrue);
+
+    fakeBridge.emitSteps(10250);
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(uploadedSteps.last, 750);
+
+    final state = TrackerDailyState(
+      date: today,
+      waterMl: 500,
+      waterGoalMl: 2500,
+      sleepHours: 7.5,
+      sleepGoalHours: 8,
+      bedTime: '23:00',
+      wakeTime: '07:00',
+      sleepQuality: 'Good',
+      steps: 750,
+      stepsGoal: 8000,
+      stepsDistanceKm: 0.53,
+      stepsCaloriesBurned: 30,
+      currentWeightKg: 70,
+      targetWeightKg: 65,
+      bmi: 22.9,
+      weightHistory: const [],
+      activeFasting: null,
+      fastingHistory: const [],
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: TrackersTab(
+            api: api,
+            selectedDate: today,
+            state: state,
+            onChanged: () {},
+            stepController: controller,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Phone step counter active'), findsOneWidget);
+    expect(find.text('750 / 8000'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox());
+    controller.dispose();
+    await fakeBridge.dispose();
+  });
+
+  testWidgets('TrackersTab shows Sync Phone Steps when permission denied then activates on grant', (tester) async {
+    final fakeBridge = _FakeStepCounterBridge(
+      supported: true,
+      hasPermission: false,
+      permissionResult: StepPermissionState.denied,
+      currentSteps: 1200,
+    );
+    final api = ApiClient(
+      client: MockClient((req) async {
+        if (req.url.path.endsWith('/trackers/steps')) {
+          return http.Response(jsonEncode({'steps': {'steps': 0}}), 200);
+        }
+        return http.Response(jsonEncode({'photos': []}), 200);
+      }),
+    );
+
+    final today = DateTime.now().toIso8601String().substring(0, 10);
+    final controller = StepCounterController(
+      api: api,
+      bridge: fakeBridge,
+      todayProvider: () => today,
+    );
+    await controller.initialize(userId: 2, existingTodaySteps: 0);
+    expect(controller.isActive, isFalse);
+
+    final state = TrackerDailyState(
+      date: today,
+      waterMl: 0,
+      waterGoalMl: 2500,
+      sleepHours: 0,
+      sleepGoalHours: 8,
+      bedTime: '23:00',
+      wakeTime: '07:00',
+      sleepQuality: 'Good',
+      steps: 0,
+      stepsGoal: 8000,
+      stepsDistanceKm: 0,
+      stepsCaloriesBurned: 0,
+      currentWeightKg: 70,
+      targetWeightKg: 65,
+      bmi: 22.9,
+      weightHistory: const [],
+      activeFasting: null,
+      fastingHistory: const [],
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: TrackersTab(
+            api: api,
+            selectedDate: today,
+            state: state,
+            onChanged: () {},
+            stepController: controller,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Sync Phone Steps'), findsOneWidget);
+
+    fakeBridge.permissionResult = StepPermissionState.granted;
+    await tester.tap(find.text('Sync Phone Steps'));
+    await tester.pumpAndSettle();
+
+    expect(controller.isActive, isTrue);
+    expect(find.textContaining('Phone step counter active'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox());
+    controller.dispose();
+    await fakeBridge.dispose();
+  });
+
+  test('GamificationEngine computes weekly/monthly projections and happy vs sad streak states', () {
+    const user = UserProfile(
+      id: 1,
+      name: 'Alex',
+      email: 'alex@example.com',
+      gender: 'male',
+      age: 28,
+      heightCm: 175,
+      weightKg: 75,
+      targetWeightKg: 68,
+      activityLevel: 'moderate',
+      goalType: 'lose',
+      bmr: 1700,
+      tdee: 2500,
+      dailyCalorieBudget: 2000,
+      proteinBudgetG: 110,
+      carbsBudgetG: 240,
+      fatsBudgetG: 65,
+      fibreBudgetG: 30,
+      waterGoalMl: 2500,
+      stepsGoal: 8000,
+      sleepGoalHours: 8,
+      mealBudgets: [],
+    );
+
+    final sadSnap = GamificationEngine.evaluate(
+      user: user,
+      summary: null,
+      trackers: null,
+      streaks: const StreakSummary(currentStreakDays: 0, totalLoggedDays: 2),
+      history: const [],
+      todayIso: '2026-12-12',
+    );
+    expect(sadSnap.buddyHappy, isFalse);
+    expect(sadSnap.projection.weeklyChangeKg, lessThan(-0.4));
+    expect(sadSnap.projection.monthlyChangeKg, lessThan(-1.8));
+
+    final happySnap = GamificationEngine.evaluate(
+      user: user,
+      summary: null,
+      trackers: null,
+      streaks: const StreakSummary(currentStreakDays: 4, totalLoggedDays: 6, workoutsCompleted: 2),
+      history: const [
+        HistoryDay(diaryDate: '2026-12-11', calories: 1950, protein: 110, fats: 55, carbs: 230, fibre: 28, entryCount: 4),
+        HistoryDay(diaryDate: '2026-12-10', calories: 1900, protein: 112, fats: 52, carbs: 225, fibre: 26, entryCount: 4),
+      ],
+      todayIso: '2026-12-12',
+    );
+    expect(happySnap.buddyHappy, isTrue);
+    expect(happySnap.streakDays, 4);
+    expect(happySnap.xp, greaterThan(sadSnap.xp));
+    expect(happySnap.projection.projectedMonthWeightKg, lessThan(73.5));
+  });
+
+  testWidgets('WorkoutsTab loads extended splits and persists default split choice', (tester) async {
+    const user = UserProfile(
+      id: 9,
+      name: 'Test User',
+      email: 'test@example.com',
+      gender: 'male',
+      age: 28,
+      heightCm: 175,
+      weightKg: 70,
+      targetWeightKg: 65,
+      activityLevel: 'moderate',
+      goalType: 'lose',
+      bmr: 1650,
+      tdee: 2550,
+      dailyCalorieBudget: 2050,
+      proteinBudgetG: 102,
+      carbsBudgetG: 256,
+      fatsBudgetG: 68,
+      fibreBudgetG: 29,
+      waterGoalMl: 2500,
+      stepsGoal: 8000,
+      sleepGoalHours: 8,
+      mealBudgets: [],
+    );
+
+    final api = ApiClient(
+      client: MockClient((req) async {
+        final p = req.url.path;
+        if (p.endsWith('/workouts/splits')) {
+          return http.Response(
+            jsonEncode({
+              'splits': [
+                {'key': 'push', 'title': 'Push', 'subtitle': 'Chest', 'target_muscles': ['Chest'], 'total_duration_mins': 30, 'total_estimated_calories': 180, 'exercises': []},
+              ],
+            }),
+            200,
+          );
+        }
+        return http.Response(jsonEncode({'items': []}), 200);
+      }),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: WorkoutsTab(
+            api: api,
+            user: user,
+            selectedDate: '2026-12-12',
+            workoutLogs: const [],
+            onWorkoutChanged: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Full Body'), findsOneWidget);
+    expect(find.text('HIIT & Fat Burn'), findsOneWidget);
+    expect(find.text('Yoga & Mobility'), findsOneWidget);
+
+    await tester.tap(find.text('Full Body'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Set Default'));
+    await tester.pumpAndSettle();
+
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('default_workout_split_v1_9'), 'full_body');
+  });
+
+  testWidgets('ProfileTab Recent Intake History opens selected past date and StreakBuddy3DOverlay opens forecast', (tester) async {
+    String? openedDate;
+    bool? openedFoods;
+
+    const user = UserProfile(
+      id: 1,
+      name: 'Test User',
+      email: 'test@example.com',
+      gender: 'male',
+      age: 28,
+      heightCm: 175,
+      weightKg: 75,
+      targetWeightKg: 68,
+      activityLevel: 'moderate',
+      goalType: 'lose',
+      bmr: 1700,
+      tdee: 2500,
+      dailyCalorieBudget: 2000,
+      proteinBudgetG: 110,
+      carbsBudgetG: 240,
+      fatsBudgetG: 65,
+      fibreBudgetG: 30,
+      waterGoalMl: 2500,
+      stepsGoal: 8000,
+      sleepGoalHours: 8,
+      mealBudgets: [],
+    );
+
+    final snap = GamificationEngine.evaluate(
+      user: user,
+      summary: null,
+      trackers: null,
+      streaks: const StreakSummary(currentStreakDays: 3, totalLoggedDays: 5),
+      history: const [
+        HistoryDay(diaryDate: '2026-12-11', calories: 1850, protein: 100, fats: 55, carbs: 220, fibre: 25, entryCount: 4),
+      ],
+      todayIso: '2026-12-12',
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Stack(
+            children: [
+              ProfileTab(
+                api: ApiClient(client: MockClient((_) async => http.Response('{}', 200))),
+                user: user,
+                themeController: ThemeController(),
+                history: const [
+                  HistoryDay(diaryDate: '2026-12-11', calories: 1850, protein: 100, fats: 55, carbs: 220, fibre: 25, entryCount: 4),
+                ],
+                gamification: snap,
+                onSelectHistoryDate: (d, {bool openFoods = false}) {
+                  openedDate = d;
+                  openedFoods = openFoods;
+                },
+                onProfileUpdated: (_) {},
+                onLoggedOut: () {},
+              ),
+              Positioned(
+                right: 12,
+                bottom: 12,
+                child: StreakBuddy3DOverlay(
+                  snapshot: snap,
+                  onQuickLogFood: () {},
+                  onOpenDiary: () {},
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    await tester.scrollUntilVisible(
+      find.text('2026-12-11'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('2026-12-11'));
+    await tester.pump();
+    expect(openedDate, '2026-12-11');
+    expect(openedFoods, isFalse);
+
+    await tester.tap(find.text('3d'));
+    await tester.pump();
+    expect(find.text('3-Day Streak Active!'), findsOneWidget);
   });
 }

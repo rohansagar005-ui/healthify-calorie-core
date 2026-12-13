@@ -245,12 +245,12 @@ test('workouts, saved meals, water, weight, sleep, steps, and fasting trackers',
   assert.equal(yoga.status, 200);
   assert.ok(yoga.data.items.length > 0);
 
-  // Workout Splits (Push, Pull, Legs, Upper, Down)
+  // Workout Splits (Push, Pull, Legs, Upper, Down, Full Body, Arms & Core, HIIT, Yoga)
   const splitsRes = await req('GET', '/api/v1/workouts/splits', null, accessToken);
   assert.equal(splitsRes.status, 200);
   assert.deepEqual(
     splitsRes.data.splits.map((s) => s.key),
-    ['push', 'pull', 'legs', 'upper', 'down']
+    ['push', 'pull', 'legs', 'upper', 'down', 'full_body', 'arms_core', 'hiit_burn', 'yoga_mobility']
   );
   for (const s of splitsRes.data.splits) {
     assert.ok(s.exercises.length >= 4);

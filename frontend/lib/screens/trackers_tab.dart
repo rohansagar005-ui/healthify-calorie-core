@@ -1,16 +1,21 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import '../models/models.dart';
 import '../services/api_client.dart';
+import '../services/step_counter_service.dart';
+import '../theme/app_theme.dart';
 
 class TrackersTab extends StatefulWidget {
   final ApiClient api;
   final String selectedDate;
   final TrackerDailyState? state;
   final VoidCallback onChanged;
+  final StepCounterController? stepController;
+  final VoidCallback? onBackToToday;
 
   const TrackersTab({
     super.key,
@@ -18,6 +23,8 @@ class TrackersTab extends StatefulWidget {
     required this.selectedDate,
     required this.state,
     required this.onChanged,
+    this.stepController,
+    this.onBackToToday,
   });
 
   @override
@@ -209,6 +216,18 @@ class _TrackersTabState extends State<TrackersTab> {
     }
   }
 
+  bool get _isToday =>
+      widget.selectedDate == DateTime.now().toIso8601String().substring(0, 10);
+
+  Future<void> _applyManualStepDelta(TrackerDailyState t, int delta) async {
+    final nextSteps = math.max(0, t.steps + delta);
+    await widget.api.updateSteps(date: widget.selectedDate, deltaSteps: delta);
+    if (_isToday) {
+      await widget.stepController?.onManualStepsUpdated(newTodaySteps: nextSteps);
+    }
+    widget.onChanged();
+  }
+
   Future<void> _promptSteps(TrackerDailyState t) async {
     final ctrl = TextEditingController(text: t.steps.toString());
     final ok = await showDialog<bool>(
@@ -226,6 +245,9 @@ class _TrackersTabState extends State<TrackersTab> {
       final s = int.tryParse(ctrl.text);
       if (s != null && s >= 0) {
         await widget.api.updateSteps(date: widget.selectedDate, steps: s);
+        if (_isToday) {
+          await widget.stepController?.onManualStepsUpdated(newTodaySteps: s);
+        }
         widget.onChanged();
       }
     }
@@ -240,6 +262,32 @@ class _TrackersTabState extends State<TrackersTab> {
     final cs = Theme.of(context).colorScheme;
 
     final cards = <Widget>[
+      if (!_isToday)
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(
+            color: cs.secondaryContainer.withValues(alpha: 0.55),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Row(
+            children: [
+              Icon(Icons.auto_awesome, size: 16, color: cs.secondary),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Editing trackers for past date: ${widget.selectedDate}',
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                ),
+              ),
+              if (widget.onBackToToday != null)
+                TextButton(
+                  style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                  onPressed: widget.onBackToToday,
+                  child: const Text('Today'),
+                ),
+            ],
+          ),
+        ),
       _buildWaterCard(t, cs),
       _buildFastingCard(t, cs),
       _buildStepsCard(t, cs),
@@ -253,14 +301,14 @@ class _TrackersTabState extends State<TrackersTab> {
         final cols = constraints.maxWidth >= 900 ? 2 : 1;
         if (cols == 1) {
           return ListView.separated(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 108),
             itemCount: cards.length,
             separatorBuilder: (_, _) => const SizedBox(height: 12),
             itemBuilder: (_, i) => cards[i],
           );
         }
         return SingleChildScrollView(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 108),
           child: Wrap(
             spacing: 14,
             runSpacing: 14,
@@ -431,7 +479,27 @@ class _TrackersTabState extends State<TrackersTab> {
   }
 
   Widget _buildStepsCard(TrackerDailyState t, ColorScheme cs) {
+    final controller = widget.stepController;
+    if (controller == null) {
+      return _buildStepsCardContent(t, cs, null);
+    }
+    return ListenableBuilder(
+      listenable: controller,
+      builder: (context, _) => _buildStepsCardContent(t, cs, controller),
+    );
+  }
+
+  Widget _buildStepsCardContent(
+    TrackerDailyState t,
+    ColorScheme cs,
+    StepCounterController? sc,
+  ) {
     final pct = t.stepsGoal > 0 ? (t.steps / t.stepsGoal).clamp(0.0, 1.0) : 0.0;
+    final syncedAt = sc?.lastSyncedAt;
+    final syncedTimeLabel = syncedAt == null
+        ? null
+        : '${syncedAt.hour.toString().padLeft(2, '0')}:${syncedAt.minute.toString().padLeft(2, '0')}';
+
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -456,22 +524,129 @@ class _TrackersTabState extends State<TrackersTab> {
               '${t.stepsDistanceKm.toStringAsFixed(2)} km · -${t.stepsCaloriesBurned.toStringAsFixed(0)} kcal burned',
               style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
             ),
+            if (sc != null && sc.supported) ...[
+              const SizedBox(height: 10),
+              if (sc.isActive)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).brightness == Brightness.dark
+                        ? MensuraTokens.surfaceMutedDark
+                        : MensuraTokens.surfaceMutedLight,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: Theme.of(context).brightness == Brightness.dark
+                          ? MensuraTokens.borderDark
+                          : MensuraTokens.borderLight,
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.sensors, size: 16, color: cs.secondary),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          syncedTimeLabel != null
+                              ? 'Phone step counter active · Synced $syncedTimeLabel'
+                              : 'Phone step counter active',
+                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: cs.onSurface),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Sync phone steps now',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: sc.syncing || !_isToday
+                            ? null
+                            : () => sc.syncNow(existingTodaySteps: t.steps),
+                        icon: sc.syncing
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Icon(Icons.sync, size: 18),
+                      ),
+                      TextButton(
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                        ),
+                        onPressed: () => sc.setPaused(true),
+                        child: const Text('Pause'),
+                      ),
+                    ],
+                  ),
+                )
+              else if (sc.paused)
+                Wrap(
+                  spacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      'Phone step auto-sync paused',
+                      style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                    ),
+                    FilledButton.tonalIcon(
+                      onPressed: () => sc.setPaused(
+                        false,
+                        existingTodaySteps: _isToday ? t.steps : 0,
+                      ),
+                      icon: const Icon(Icons.play_arrow, size: 16),
+                      label: const Text('Resume Auto-Sync'),
+                    ),
+                  ],
+                )
+              else
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      sc.statusMessage ??
+                          'Connect your phone step sensor to track steps automatically.',
+                      style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        FilledButton.tonalIcon(
+                          onPressed: sc.permanentlyDenied
+                              ? () => sc.openSettings()
+                              : () => sc.requestPermissionAndStart(
+                                    existingTodaySteps: _isToday ? t.steps : 0,
+                                  ),
+                          icon: Icon(
+                            sc.permanentlyDenied ? Icons.settings : Icons.sensors,
+                            size: 16,
+                          ),
+                          label: Text(
+                            sc.permanentlyDenied
+                                ? 'Open Settings'
+                                : 'Sync Phone Steps',
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              if (sc.statusMessage != null && sc.isActive) ...[
+                const SizedBox(height: 4),
+                Text(
+                  sc.statusMessage!,
+                  style: TextStyle(fontSize: 11, color: cs.error),
+                ),
+              ],
+            ],
             const SizedBox(height: 10),
             Wrap(
               spacing: 8,
               children: [
                 FilledButton.tonal(
-                  onPressed: () async {
-                    await widget.api.updateSteps(date: widget.selectedDate, deltaSteps: 1000);
-                    widget.onChanged();
-                  },
+                  onPressed: () => _applyManualStepDelta(t, 1000),
                   child: const Text('+1,000'),
                 ),
                 FilledButton.tonal(
-                  onPressed: () async {
-                    await widget.api.updateSteps(date: widget.selectedDate, deltaSteps: 2500);
-                    widget.onChanged();
-                  },
+                  onPressed: () => _applyManualStepDelta(t, 2500),
                   child: const Text('+2,500'),
                 ),
                 OutlinedButton(

@@ -1,8 +1,11 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../models/models.dart';
 import '../services/api_client.dart';
+import '../theme/app_theme.dart';
+import '../widgets/calorie_widgets.dart';
 
 class WorkoutsTab extends StatefulWidget {
   final ApiClient api;
@@ -10,6 +13,7 @@ class WorkoutsTab extends StatefulWidget {
   final String selectedDate;
   final List<WorkoutLogEntry> workoutLogs;
   final VoidCallback onWorkoutChanged;
+  final VoidCallback? onBackToToday;
 
   const WorkoutsTab({
     super.key,
@@ -18,6 +22,7 @@ class WorkoutsTab extends StatefulWidget {
     required this.selectedDate,
     required this.workoutLogs,
     required this.onWorkoutChanged,
+    this.onBackToToday,
   });
 
   @override
@@ -31,17 +36,49 @@ class _WorkoutsTabState extends State<WorkoutsTab> {
   List<WorkoutSplit> _splits = [];
   List<YogaGuideline> _yoga = [];
   String _selectedSplitKey = 'push';
+  String _defaultSplitKey = 'push';
   bool _showSplits = true;
   String _category = '';
   bool _loading = false;
   bool _loadingSplits = true;
 
+  String get _defaultSplitPrefKey => 'default_workout_split_v1_${widget.user.id}';
+
   @override
   void initState() {
     super.initState();
-    _loadSplits();
+    _initSplitsAndPrefs();
     _runSearch('');
     _loadYoga();
+  }
+
+  Future<void> _initSplitsAndPrefs() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getString(_defaultSplitPrefKey);
+      if (saved != null && saved.isNotEmpty && mounted) {
+        setState(() {
+          _defaultSplitKey = saved;
+          _selectedSplitKey = saved;
+        });
+      }
+    } catch (_) {}
+    await _loadSplits();
+  }
+
+  Future<void> _setDefaultSplit(String key) async {
+    setState(() => _defaultSplitKey = key);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_defaultSplitPrefKey, key);
+    } catch (_) {}
+    if (mounted) {
+      final match = _splits.where((s) => s.key == key).toList();
+      final title = match.isNotEmpty ? match.first.title : key;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('$title set as your default workout split')),
+      );
+    }
   }
 
   @override
@@ -54,12 +91,165 @@ class _WorkoutsTabState extends State<WorkoutsTab> {
   Future<void> _loadSplits() async {
     if (mounted) setState(() => _loadingSplits = true);
     try {
-      final splits = await widget.api.getWorkoutSplits();
-      if (mounted) setState(() => _splits = splits);
+      final serverSplits = await widget.api.getWorkoutSplits();
+      final merged = _mergeExtendedSplits(serverSplits);
+      if (mounted) {
+        setState(() {
+          _splits = merged;
+          if (!merged.any((s) => s.key == _selectedSplitKey) && merged.isNotEmpty) {
+            _selectedSplitKey = merged.any((s) => s.key == _defaultSplitKey)
+                ? _defaultSplitKey
+                : merged.first.key;
+          }
+        });
+      }
     } catch (_) {
     } finally {
       if (mounted) setState(() => _loadingSplits = false);
     }
+  }
+
+  double _estimateSplitKcal(double met, int durationMins) {
+    final genderOffset = widget.user.gender.toLowerCase() == 'female' ? -161.0 : 5.0;
+    final rmr = 10 * widget.user.weightKg +
+        6.25 * widget.user.heightCm -
+        5 * widget.user.age +
+        genderOffset;
+    return (rmr / 24.0) * met * (durationMins / 60.0);
+  }
+
+  List<WorkoutSplit> _mergeExtendedSplits(List<WorkoutSplit> serverSplits) {
+    if (serverSplits.isEmpty) return serverSplits;
+    final existingKeys = {for (final s in serverSplits) s.key};
+    final byWorkoutId = <int, SplitExercise>{};
+    for (final s in serverSplits) {
+      for (final ex in s.exercises) {
+        byWorkoutId[ex.workoutId] = ex;
+      }
+    }
+
+    SplitExercise buildEx({
+      required int workoutId,
+      required String fallbackName,
+      required int sets,
+      required int reps,
+      required int durationMins,
+      required String note,
+      required double fallbackMet,
+      String? fallbackImg,
+      List<String> fallbackSteps = const [],
+    }) {
+      final base = byWorkoutId[workoutId];
+      final met = base?.met ?? fallbackMet;
+      final img = base?.imageUrl ?? fallbackImg;
+      final steps = (base != null && base.steps.isNotEmpty) ? base.steps : fallbackSteps;
+      return SplitExercise(
+        workoutId: workoutId,
+        name: base?.name ?? fallbackName,
+        level: base?.level ?? 'Moderate',
+        sets: sets,
+        reps: reps,
+        durationMins: durationMins,
+        note: note,
+        met: met,
+        estimatedCaloriesBurned: _estimateSplitKcal(met, durationMins),
+        imageUrl: img,
+        steps: steps,
+      );
+    }
+
+    WorkoutSplit makeSplit({
+      required String key,
+      required String title,
+      required String subtitle,
+      required List<String> targetMuscles,
+      required List<SplitExercise> exercises,
+    }) {
+      return WorkoutSplit(
+        key: key,
+        title: title,
+        subtitle: subtitle,
+        targetMuscles: targetMuscles,
+        totalDurationMins: exercises.fold(0, (s, e) => s + e.durationMins),
+        totalEstimatedCalories:
+            exercises.fold(0.0, (s, e) => s + e.estimatedCaloriesBurned),
+        exercises: exercises,
+      );
+    }
+
+    final out = List<WorkoutSplit>.from(serverSplits);
+
+    if (!existingKeys.contains('full_body')) {
+      out.add(
+        makeSplit(
+          key: 'full_body',
+          title: 'Full Body',
+          subtitle: 'Balanced Compound Strength & Core',
+          targetMuscles: const ['Legs', 'Chest', 'Back', 'Shoulders', 'Core'],
+          exercises: [
+            buildEx(workoutId: 664, fallbackName: 'Squats', sets: 3, reps: 8, durationMins: 12, note: 'Lower body compound', fallbackMet: 6.0, fallbackImg: '/assets/workouts/squats.jpg'),
+            buildEx(workoutId: 608, fallbackName: 'Barbell Bench press', sets: 3, reps: 10, durationMins: 12, note: 'Horizontal chest push', fallbackMet: 5.0, fallbackImg: '/assets/workouts/bench_press.jpg'),
+            buildEx(workoutId: 2365, fallbackName: 'Lat pulldown', sets: 3, reps: 10, durationMins: 10, note: 'Vertical back pull', fallbackMet: 4.5, fallbackImg: '/assets/workouts/lat_pulldown.jpg'),
+            buildEx(workoutId: 632, fallbackName: 'Overhead shoulder press', sets: 3, reps: 10, durationMins: 10, note: 'Overhead shoulder press', fallbackMet: 4.5, fallbackImg: '/assets/workouts/shoulder_press.jpg'),
+            buildEx(workoutId: 278, fallbackName: 'Plank tucks', sets: 3, reps: 15, durationMins: 6, note: 'Core finisher', fallbackMet: 4.0, fallbackImg: '/assets/workouts/plank_tucks.jpg'),
+          ],
+        ),
+      );
+    }
+
+    if (!existingKeys.contains('arms_core')) {
+      out.add(
+        makeSplit(
+          key: 'arms_core',
+          title: 'Arms & Core',
+          subtitle: 'Biceps, Triceps, Dips & Abs',
+          targetMuscles: const ['Biceps', 'Triceps', 'Abs', 'Obliques'],
+          exercises: [
+            buildEx(workoutId: 333, fallbackName: 'Bicep curls', sets: 4, reps: 12, durationMins: 10, note: 'Barbell/Dumbbell curls', fallbackMet: 4.0, fallbackImg: '/assets/workouts/bicep_curl.jpg'),
+            buildEx(workoutId: 329, fallbackName: 'Triceps extension', sets: 4, reps: 12, durationMins: 10, note: 'Overhead triceps extension', fallbackMet: 4.0, fallbackImg: '/assets/workouts/triceps.jpg'),
+            buildEx(workoutId: 120, fallbackName: 'Dips', sets: 3, reps: 10, durationMins: 8, note: 'Bodyweight dips', fallbackMet: 8.0, fallbackImg: '/assets/workouts/triceps.jpg', fallbackSteps: const ['Support yourself on parallel bars with locked arms and chest slightly forward.', 'Lower body until shoulders dip below elbows cleanly.', 'Press back up smoothly to full lockout.']),
+            buildEx(workoutId: 14, fallbackName: 'Situps/Crunches', sets: 3, reps: 20, durationMins: 8, note: 'Controlled crunches', fallbackMet: 2.8, fallbackImg: '/assets/workouts/plank_tucks.jpg', fallbackSteps: const ['Lie on mat with knees bent and fingertips lightly behind ears.', 'Curl upper torso up using abs without pulling neck.', 'Lower slowly with control.']),
+            buildEx(workoutId: 271, fallbackName: 'Beginner side plank', sets: 3, reps: 12, durationMins: 8, note: 'Oblique side plank hold', fallbackMet: 2.8, fallbackImg: '/assets/workouts/plank_tucks.jpg', fallbackSteps: const ['Stack elbow directly under shoulder and lift hips into a straight line.', 'Brace obliques steadily without letting hips sag.']),
+          ],
+        ),
+      );
+    }
+
+    if (!existingKeys.contains('hiit_burn')) {
+      out.add(
+        makeSplit(
+          key: 'hiit_burn',
+          title: 'HIIT & Fat Burn',
+          subtitle: 'High-Output Conditioning & Cardio',
+          targetMuscles: const ['Cardio', 'Full Body', 'Core'],
+          exercises: [
+            buildEx(workoutId: 57, fallbackName: 'Rope Skipping', sets: 4, reps: 0, durationMins: 10, note: 'High-tempo rope skipping', fallbackMet: 12.3, fallbackImg: '/assets/workouts/cardio_running.jpg', fallbackSteps: const ['Keep elbows tucked near ribs and turn rope from wrists.', 'Bounce lightly on balls of feet with soft knees.']),
+            buildEx(workoutId: 123, fallbackName: 'Calisthenics circuit', sets: 4, reps: 15, durationMins: 12, note: 'Push ups, pull ups & jumping jacks', fallbackMet: 8.0, fallbackImg: '/assets/workouts/push_ups.jpg', fallbackSteps: const ['Move cleanly between push ups, jumping jacks, and bodyweight squats.', 'Keep rest brief (30s) between rounds.']),
+            buildEx(workoutId: 36, fallbackName: 'Running', sets: 1, reps: 0, durationMins: 15, note: 'Steady aerobic run', fallbackMet: 6.0, fallbackImg: '/assets/workouts/cardio_running.jpg', fallbackSteps: const ['Maintain upright posture, soft midfoot strike, and steady breathing cadence.']),
+            buildEx(workoutId: 278, fallbackName: 'Plank tucks', sets: 3, reps: 15, durationMins: 8, note: 'Plank tucks finisher', fallbackMet: 4.0, fallbackImg: '/assets/workouts/plank_tucks.jpg'),
+          ],
+        ),
+      );
+    }
+
+    if (!existingKeys.contains('yoga_mobility')) {
+      out.add(
+        makeSplit(
+          key: 'yoga_mobility',
+          title: 'Yoga & Mobility',
+          subtitle: 'Flexibility, Breath & Core Balance',
+          targetMuscles: const ['Mobility', 'Spine', 'Core', 'Recovery'],
+          exercises: [
+            buildEx(workoutId: 52, fallbackName: 'Surya Namaskar (Yoga)', sets: 3, reps: 6, durationMins: 12, note: 'Surya Namaskar flow', fallbackMet: 3.3, fallbackImg: '/assets/workouts/yoga_flow.jpg', fallbackSteps: const ['Flow smoothly through 12 sun salutation postures coordinated with slow nasal breaths.']),
+            buildEx(workoutId: 50, fallbackName: 'Power Yoga', sets: 1, reps: 0, durationMins: 15, note: 'Dynamic Power Yoga', fallbackMet: 4.0, fallbackImg: '/assets/workouts/yoga_flow.jpg', fallbackSteps: const ['Hold warrior, downward dog, and chair poses with steady breath and core engagement.']),
+            buildEx(workoutId: 49, fallbackName: 'Hatha Yoga', sets: 1, reps: 0, durationMins: 12, note: 'Restorative Hatha Yoga', fallbackMet: 2.5, fallbackImg: '/assets/workouts/yoga_flow.jpg', fallbackSteps: const ['Focus on deep spinal lengthening, hip openers, and slow diaphragmatic breathing.']),
+            buildEx(workoutId: 271, fallbackName: 'Beginner side plank', sets: 2, reps: 10, durationMins: 6, note: 'Side plank balance', fallbackMet: 2.8, fallbackImg: '/assets/workouts/plank_tucks.jpg'),
+          ],
+        ),
+      );
+    }
+
+    return out;
   }
 
   Future<void> _loadYoga() async {
@@ -428,20 +618,17 @@ class _WorkoutsTabState extends State<WorkoutsTab> {
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
           child: Row(
-            children: ['push', 'pull', 'legs', 'upper', 'down'].map((k) {
-              final label = switch (k) {
-                'push' => 'Push',
-                'pull' => 'Pull',
-                'legs' => 'Legs',
-                'upper' => 'Upper',
-                _ => 'Down (Lower)',
-              };
+            children: _splits.map((s) {
+              final isDefault = s.key == _defaultSplitKey;
               return Padding(
                 padding: const EdgeInsets.only(right: 8),
                 child: ChoiceChip(
-                  label: Text(label),
-                  selected: _selectedSplitKey == k,
-                  onSelected: (_) => setState(() => _selectedSplitKey = k),
+                  avatar: isDefault
+                      ? Icon(Icons.verified_rounded, size: 15, color: cs.primary)
+                      : null,
+                  label: Text(s.title),
+                  selected: _selectedSplitKey == s.key,
+                  onSelected: (_) => setState(() => _selectedSplitKey = s.key),
                 ),
               );
             }).toList(),
@@ -465,6 +652,7 @@ class _WorkoutsTabState extends State<WorkoutsTab> {
         else
           Expanded(
             child: ListView(
+              padding: const EdgeInsets.only(bottom: 84),
               children: [
                 Card(
                   clipBehavior: Clip.antiAlias,
@@ -473,10 +661,17 @@ class _WorkoutsTabState extends State<WorkoutsTab> {
                     children: [
                       Container(
                         width: double.infinity,
-                        padding: const EdgeInsets.all(14),
+                        padding: const EdgeInsets.all(16),
                         decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            colors: [cs.primary.withValues(alpha: 0.16), cs.secondary.withValues(alpha: 0.14)],
+                          color: Theme.of(context).brightness == Brightness.dark
+                              ? MensuraTokens.surfaceMutedDark
+                              : MensuraTokens.surfaceMutedLight,
+                          border: Border(
+                            bottom: BorderSide(
+                              color: Theme.of(context).brightness == Brightness.dark
+                                  ? MensuraTokens.borderDark
+                                  : MensuraTokens.borderLight,
+                            ),
                           ),
                         ),
                         child: Wrap(
@@ -488,25 +683,61 @@ class _WorkoutsTabState extends State<WorkoutsTab> {
                             Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text('${activeSplit.title} Split', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text('${activeSplit.title} Split', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+                                    if (activeSplit.key == _defaultSplitKey) ...[
+                                      const SizedBox(width: 6),
+                                      Chip(
+                                        visualDensity: VisualDensity.compact,
+                                        avatar: Icon(Icons.verified_rounded, size: 14, color: cs.primary),
+                                        label: const Text('Default', style: TextStyle(fontSize: 11)),
+                                      ),
+                                    ],
+                                  ],
+                                ),
                                 Text(activeSplit.subtitle, style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
                               ],
                             ),
-                            FilledButton.icon(
-                              onPressed: () async {
-                                await widget.api.logWorkoutSplit(
-                                  splitKey: activeSplit.key,
-                                  diaryDate: widget.selectedDate,
-                                );
-                                widget.onWorkoutChanged();
-                                if (context.mounted) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(content: Text('Logged full ${activeSplit.title} split (-${activeSplit.totalEstimatedCalories.round()} kcal)')),
-                                  );
-                                }
-                              },
-                              icon: const Icon(Icons.playlist_add_check),
-                              label: Text('Log Split (-${activeSplit.totalEstimatedCalories.round()} kcal)'),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 6,
+                              children: [
+                                if (activeSplit.key != _defaultSplitKey)
+                                  OutlinedButton.icon(
+                                    onPressed: () => _setDefaultSplit(activeSplit.key),
+                                    icon: const Icon(Icons.verified_rounded, size: 16),
+                                    label: const Text('Set Default'),
+                                  ),
+                                FilledButton.icon(
+                                  onPressed: () async {
+                                    try {
+                                      await widget.api.logWorkoutSplit(
+                                        splitKey: activeSplit.key,
+                                        diaryDate: widget.selectedDate,
+                                      );
+                                    } catch (_) {
+                                      for (final ex in activeSplit.exercises) {
+                                        await widget.api.logWorkout(
+                                          diaryDate: widget.selectedDate,
+                                          workoutId: ex.workoutId,
+                                          durationMins: ex.durationMins.toDouble(),
+                                          reps: ex.sets * ex.reps,
+                                        );
+                                      }
+                                    }
+                                    widget.onWorkoutChanged();
+                                    if (context.mounted) {
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        SnackBar(content: Text('Logged full ${activeSplit.title} split (-${activeSplit.totalEstimatedCalories.round()} kcal)')),
+                                      );
+                                    }
+                                  },
+                                  icon: const Icon(Icons.playlist_add_check),
+                                  label: Text('Log Split (-${activeSplit.totalEstimatedCalories.round()} kcal)'),
+                                ),
+                              ],
                             ),
                           ],
                         ),
@@ -525,6 +756,8 @@ class _WorkoutsTabState extends State<WorkoutsTab> {
                               ],
                             ),
                             const SizedBox(height: 8),
+                            const MensuraDashedDivider(),
+                            const SizedBox(height: 4),
                             ...activeSplit.exercises.map(
                               (ex) => InkWell(
                                 borderRadius: BorderRadius.circular(12),
@@ -708,8 +941,40 @@ class _WorkoutsTabState extends State<WorkoutsTab> {
       ),
     );
 
+    final todayIso = DateTime.now().toIso8601String().substring(0, 10);
+    final isPastDay = widget.selectedDate != todayIso;
+
     final leftContent = Column(
       children: [
+        if (isPastDay) ...[
+          Container(
+            width: double.infinity,
+            margin: const EdgeInsets.only(bottom: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            decoration: BoxDecoration(
+              color: cs.secondaryContainer.withValues(alpha: 0.55),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.auto_awesome, size: 15, color: cs.secondary),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    'Logging workouts for past date: ${widget.selectedDate}',
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                  ),
+                ),
+                if (widget.onBackToToday != null)
+                  TextButton(
+                    style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                    onPressed: widget.onBackToToday,
+                    child: const Text('Today'),
+                  ),
+              ],
+            ),
+          ),
+        ],
         SizedBox(
           width: double.infinity,
           child: SegmentedButton<bool>(

@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import '../models/models.dart';
 import '../services/api_client.dart';
+import '../theme/app_theme.dart';
+import '../widgets/calorie_widgets.dart';
 
 class OnboardingScreen extends StatefulWidget {
   final ApiClient api;
@@ -42,11 +44,21 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     _gender = widget.user.gender;
     _activityLevel = widget.user.activityLevel;
     _ageCtrl = TextEditingController(text: widget.user.age.toString());
-    _heightCtrl = TextEditingController(text: widget.user.heightCm.toStringAsFixed(0));
-    _weightCtrl = TextEditingController(text: widget.user.weightKg.toStringAsFixed(1));
-    _targetWeightCtrl = TextEditingController(text: widget.user.targetWeightKg.toStringAsFixed(1));
-    _waterGoalCtrl = TextEditingController(text: widget.user.waterGoalMl.toString());
-    _stepsGoalCtrl = TextEditingController(text: widget.user.stepsGoal.toString());
+    _heightCtrl = TextEditingController(
+      text: widget.user.heightCm.toStringAsFixed(0),
+    );
+    _weightCtrl = TextEditingController(
+      text: widget.user.weightKg.toStringAsFixed(1),
+    );
+    _targetWeightCtrl = TextEditingController(
+      text: widget.user.targetWeightKg.toStringAsFixed(1),
+    );
+    _waterGoalCtrl = TextEditingController(
+      text: widget.user.waterGoalMl.toString(),
+    );
+    _stepsGoalCtrl = TextEditingController(
+      text: widget.user.stepsGoal.toString(),
+    );
   }
 
   @override
@@ -95,7 +107,8 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         age: int.tryParse(_ageCtrl.text) ?? widget.user.age,
         heightCm: double.tryParse(_heightCtrl.text) ?? widget.user.heightCm,
         weightKg: double.tryParse(_weightCtrl.text) ?? widget.user.weightKg,
-        targetWeightKg: double.tryParse(_targetWeightCtrl.text) ?? widget.user.targetWeightKg,
+        targetWeightKg:
+            double.tryParse(_targetWeightCtrl.text) ?? widget.user.targetWeightKg,
         activityLevel: _activityLevel,
         goalType: _goalType,
         waterGoalMl: int.tryParse(_waterGoalCtrl.text) ?? widget.user.waterGoalMl,
@@ -116,7 +129,10 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text('Welcome, ${widget.user.name}'),
+        title: Text(
+          'Welcome, ${widget.user.name}',
+          style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 17),
+        ),
         actions: [
           TextButton(
             onPressed: () async {
@@ -129,43 +145,69 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       ),
       body: Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 560),
+          constraints: const BoxConstraints(maxWidth: 520),
           child: ListView(
-            padding: const EdgeInsets.all(20),
+            padding: const EdgeInsets.fromLTRB(24, 8, 24, 28),
             children: [
-              Text('Step ${_step + 1} of 3 · Personalize Your Plan', style: TextStyle(color: cs.primary, fontWeight: FontWeight.w700)),
-              const SizedBox(height: 8),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(8),
-                child: LinearProgressIndicator(value: (_step + 1) / 3, minHeight: 8),
+              Text(
+                'Complete your profile',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: -0.8,
+                  color: cs.onSurface,
+                ),
               ),
-              const SizedBox(height: 18),
+              const SizedBox(height: 6),
+              Text(
+                'Set up your profile in three simple steps and start tracking your daily calorie intake with ease.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: cs.onSurfaceVariant,
+                  height: 1.35,
+                ),
+              ),
+              const SizedBox(height: 22),
+              _MensuraStepTrack(currentStep: _step, totalSteps: 3),
+              const SizedBox(height: 24),
               if (_error != null) ...[
                 Container(
                   padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(color: cs.errorContainer, borderRadius: BorderRadius.circular(12)),
-                  child: Text(_error!, style: TextStyle(color: cs.onErrorContainer)),
+                  decoration: BoxDecoration(
+                    color: cs.errorContainer,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    _error!,
+                    style: TextStyle(color: cs.onErrorContainer),
+                  ),
                 ),
                 const SizedBox(height: 12),
               ],
               if (_step == 0) _buildGoalStep(cs),
-              if (_step == 1) _buildBodyStep(),
+              if (_step == 1) _buildBodyStep(cs),
               if (_step == 2) _buildActivityStep(cs, previewCal),
-              const SizedBox(height: 20),
+              const SizedBox(height: 24),
               Row(
                 children: [
                   if (_step > 0) ...[
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: _saving ? null : () => setState(() => _step--),
-                        child: const Text('Back'),
-                      ),
+                    MensuraBackButton(
+                      size: 56,
+                      onPressed: _saving ? null : () => setState(() => _step--),
                     ),
                     const SizedBox(width: 12),
                   ],
                   Expanded(
-                    flex: 2,
-                    child: FilledButton(
+                    child: MensuraPrimaryButton(
+                      height: 56,
+                      label: _step < 2
+                          ? 'Next'
+                          : (_saving
+                              ? 'Saving Plan...'
+                              : 'Start My Plan ($previewCal kcal/day)'),
+                      trailingIcon: _step < 2 ? Icons.chevron_right : null,
                       onPressed: _saving
                           ? null
                           : () {
@@ -175,7 +217,6 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                                 _finish();
                               }
                             },
-                      child: Text(_step < 2 ? 'Next' : (_saving ? 'Saving Plan...' : 'Start My Plan ($previewCal kcal/day)')),
                     ),
                   ),
                 ],
@@ -189,34 +230,101 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
 
   Widget _buildGoalStep(ColorScheme cs) {
     const goals = [
-      ('lose', 'Lose Weight', '500 kcal daily deficit for steady fat loss', Icons.trending_down_rounded),
-      ('mild_lose', 'Mild Weight Loss', '250 kcal gentle deficit with higher energy', Icons.speed_rounded),
-      ('maintain', 'Maintain Weight', 'Stay balanced at your maintenance TDEE', Icons.balance_rounded),
-      ('gain', 'Gain Muscle & Weight', '+300 kcal lean surplus for strength gains', Icons.fitness_center_rounded),
+      (
+        'lose',
+        'Lose Weight',
+        '500 kcal daily deficit for steady fat loss',
+        Icons.trending_down_rounded,
+      ),
+      (
+        'mild_lose',
+        'Mild Weight Loss',
+        '250 kcal gentle deficit with higher energy',
+        Icons.speed_rounded,
+      ),
+      (
+        'maintain',
+        'Maintain Weight',
+        'Stay balanced at your maintenance TDEE',
+        Icons.balance_rounded,
+      ),
+      (
+        'gain',
+        'Gain Muscle & Weight',
+        '+300 kcal lean surplus for strength gains',
+        Icons.fitness_center_rounded,
+      ),
     ];
 
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        const Text('What is your primary goal?', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
+        Text(
+          'What is your primary goal?',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontSize: 18,
+            fontWeight: FontWeight.w600,
+            letterSpacing: -0.6,
+            color: cs.onSurface,
+          ),
+        ),
         const SizedBox(height: 6),
-        Text('We use this to calculate your exact daily calorie & macro target.', style: TextStyle(color: cs.onSurfaceVariant)),
-        const SizedBox(height: 16),
+        Text(
+          'We use this to calculate your exact daily calorie & macro target.',
+          textAlign: TextAlign.center,
+          style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+        ),
+        const SizedBox(height: 18),
         ...goals.map((g) {
           final selected = _goalType == g.$1;
-          return Card(
+          final isDark = Theme.of(context).brightness == Brightness.dark;
+          return MensuraCard(
             margin: const EdgeInsets.only(bottom: 10),
-            color: selected ? cs.primaryContainer.withValues(alpha: 0.45) : null,
+            radius: 16,
+            color: selected
+                ? cs.primaryContainer.withValues(alpha: 0.55)
+                : null,
+            borderColor: selected ? cs.primary : null,
+            borderWidth: selected ? 1.5 : 1,
             child: ListTile(
-              onTap: () => setState(() => _goalType = g.$1),
-              leading: CircleAvatar(
-                backgroundColor: selected ? cs.primary : cs.surfaceContainerHighest,
-                foregroundColor: selected ? cs.onPrimary : cs.onSurfaceVariant,
-                child: Icon(g.$4),
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 14,
+                vertical: 6,
               ),
-              title: Text(g.$2, style: const TextStyle(fontWeight: FontWeight.w700)),
-              subtitle: Text(g.$3),
-              trailing: selected ? Icon(Icons.check_circle, color: cs.primary) : const Icon(Icons.circle_outlined),
+              onTap: () => setState(() => _goalType = g.$1),
+              leading: Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: selected
+                      ? cs.primary
+                      : (isDark
+                          ? MensuraTokens.surfaceMutedDark
+                          : MensuraTokens.surfaceMutedLight),
+                  borderRadius: BorderRadius.circular(11),
+                ),
+                child: Icon(
+                  g.$4,
+                  size: 20,
+                  color: selected ? cs.onPrimary : cs.onSurfaceVariant,
+                ),
+              ),
+              title: Text(
+                g.$2,
+                style: const TextStyle(
+                  fontWeight: FontWeight.w600,
+                  fontSize: 15,
+                ),
+              ),
+              subtitle: Text(
+                g.$3,
+                style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+              ),
+              trailing: Icon(
+                selected ? Icons.check_circle : Icons.circle_outlined,
+                color: selected ? cs.primary : cs.onSurfaceVariant,
+              ),
             ),
           );
         }),
@@ -224,70 +332,120 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     );
   }
 
-  Widget _buildBodyStep() {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text('Body Measurements & Target', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
-            const SizedBox(height: 14),
-            Row(
-              children: [
-                Expanded(
-                  child: DropdownButtonFormField<String>(
-                    initialValue: _gender,
-                    decoration: const InputDecoration(labelText: 'Gender'),
-                    items: const [
-                      DropdownMenuItem(value: 'male', child: Text('Male')),
-                      DropdownMenuItem(value: 'female', child: Text('Female')),
-                    ],
-                    onChanged: (v) => setState(() => _gender = v ?? 'male'),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: TextField(
-                    controller: _ageCtrl,
-                    keyboardType: TextInputType.number,
-                    onChanged: (_) => setState(() {}),
-                    decoration: const InputDecoration(labelText: 'Age (years)'),
-                  ),
-                ),
-              ],
+  Widget _buildBodyStep(ColorScheme cs) {
+    final heightVal = double.tryParse(_heightCtrl.text) ?? 170;
+    final weightVal = double.tryParse(_weightCtrl.text) ?? 70;
+
+    return Container(
+      decoration: MensuraTokens.cardDecoration(context, radius: 18),
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Center(
+            child: Text(
+              'Body Measurements & Target',
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w600,
+                letterSpacing: -0.6,
+                color: cs.onSurface,
+              ),
             ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _heightCtrl,
-              keyboardType: TextInputType.number,
-              onChanged: (_) => setState(() {}),
-              decoration: const InputDecoration(labelText: 'Height (cm)', suffixText: 'cm'),
+          ),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              Expanded(
+                child: DropdownButtonFormField<String>(
+                  initialValue: _gender,
+                  decoration: const InputDecoration(labelText: 'Gender'),
+                  items: const [
+                    DropdownMenuItem(value: 'male', child: Text('Male')),
+                    DropdownMenuItem(value: 'female', child: Text('Female')),
+                  ],
+                  onChanged: (v) => setState(() => _gender = v ?? 'male'),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: TextField(
+                  controller: _ageCtrl,
+                  keyboardType: TextInputType.number,
+                  onChanged: (_) => setState(() {}),
+                  decoration: const InputDecoration(labelText: 'Age (years)'),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          MensuraRulerPicker(
+            value: heightVal,
+            min: 120,
+            max: 220,
+            step: 1,
+            unit: 'cm',
+            onChanged: (v) {
+              setState(() {
+                _heightCtrl.text = v.round().toString();
+              });
+            },
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _heightCtrl,
+            keyboardType: TextInputType.number,
+            onChanged: (_) => setState(() {}),
+            decoration: const InputDecoration(
+              labelText: 'Height (cm)',
+              suffixText: 'cm',
             ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _weightCtrl,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    onChanged: (_) => setState(() {}),
-                    decoration: const InputDecoration(labelText: 'Current Weight', suffixText: 'kg'),
+          ),
+          const SizedBox(height: 16),
+          MensuraRulerPicker(
+            value: weightVal,
+            min: 35,
+            max: 180,
+            step: 0.5,
+            decimals: 1,
+            unit: 'kg',
+            onChanged: (v) {
+              setState(() {
+                _weightCtrl.text = v.toStringAsFixed(1);
+              });
+            },
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _weightCtrl,
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                  onChanged: (_) => setState(() {}),
+                  decoration: const InputDecoration(
+                    labelText: 'Current Weight',
+                    suffixText: 'kg',
                   ),
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: TextField(
-                    controller: _targetWeightCtrl,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    onChanged: (_) => setState(() {}),
-                    decoration: const InputDecoration(labelText: 'Goal Weight', suffixText: 'kg'),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: TextField(
+                  controller: _targetWeightCtrl,
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                  onChanged: (_) => setState(() {}),
+                  decoration: const InputDecoration(
+                    labelText: 'Goal Weight',
+                    suffixText: 'kg',
                   ),
                 ),
-              ],
-            ),
-          ],
-        ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -300,68 +458,191 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('Activity & Daily Targets', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
-                const SizedBox(height: 14),
-                DropdownButtonFormField<String>(
-                  initialValue: _activityLevel,
-                  isExpanded: true,
-                  decoration: const InputDecoration(labelText: 'Activity Level'),
-                  items: const [
-                    DropdownMenuItem(value: 'sedentary', child: Text('Sedentary (desk job, minimal exercise)', overflow: TextOverflow.ellipsis)),
-                    DropdownMenuItem(value: 'light', child: Text('Light (1–3 workouts/week)', overflow: TextOverflow.ellipsis)),
-                    DropdownMenuItem(value: 'moderate', child: Text('Moderate (3–5 workouts/week)', overflow: TextOverflow.ellipsis)),
-                    DropdownMenuItem(value: 'active', child: Text('Active (6–7 workouts/week)', overflow: TextOverflow.ellipsis)),
-                    DropdownMenuItem(value: 'very_active', child: Text('Very Active (athlete / physical job)', overflow: TextOverflow.ellipsis)),
-                  ],
-                  onChanged: (v) => setState(() => _activityLevel = v ?? 'moderate'),
+        Container(
+          decoration: MensuraTokens.cardDecoration(context, radius: 18),
+          padding: const EdgeInsets.all(18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Text(
+                  'Activity & Daily Targets',
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: -0.6,
+                    color: cs.onSurface,
+                  ),
                 ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _waterGoalCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(labelText: 'Water Goal', suffixText: 'ml'),
+              ),
+              const SizedBox(height: 16),
+              DropdownButtonFormField<String>(
+                initialValue: _activityLevel,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Activity Level'),
+                items: const [
+                  DropdownMenuItem(
+                    value: 'sedentary',
+                    child: Text(
+                      'Sedentary (desk job, minimal exercise)',
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  DropdownMenuItem(
+                    value: 'light',
+                    child: Text(
+                      'Light (1–3 workouts/week)',
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  DropdownMenuItem(
+                    value: 'moderate',
+                    child: Text(
+                      'Moderate (3–5 workouts/week)',
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  DropdownMenuItem(
+                    value: 'active',
+                    child: Text(
+                      'Active (6–7 workouts/week)',
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  DropdownMenuItem(
+                    value: 'very_active',
+                    child: Text(
+                      'Very Active (athlete / physical job)',
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+                onChanged: (v) =>
+                    setState(() => _activityLevel = v ?? 'moderate'),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _waterGoalCtrl,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: 'Water Goal',
+                        suffixText: 'ml',
                       ),
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: TextField(
-                        controller: _stepsGoalCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(labelText: 'Steps Goal', suffixText: 'steps'),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: TextField(
+                      controller: _stepsGoalCtrl,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: 'Steps Goal',
+                        suffixText: 'steps',
                       ),
                     ),
-                  ],
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        Container(
+          width: double.infinity,
+          decoration: MensuraTokens.cardDecoration(
+            context,
+            radius: 18,
+            color: cs.primaryContainer.withValues(alpha: 0.45),
+          ),
+          padding: const EdgeInsets.all(18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Your Recommended Daily Target',
+                style: TextStyle(
+                  fontWeight: FontWeight.w600,
+                  fontSize: 13,
+                  color: cs.primary,
                 ),
-              ],
-            ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                '$previewCal kcal / day',
+                style: const TextStyle(
+                  fontSize: 28,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.9,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Protein ${proteinG}g · Carbs ${carbsG}g · Fats ${fatsG}g · Target Weight ${_targetWeightCtrl.text} kg',
+                style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+              ),
+            ],
           ),
         ),
-        const SizedBox(height: 12),
-        Card(
-          color: cs.primaryContainer.withValues(alpha: 0.4),
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Your Recommended Daily Target', style: TextStyle(fontWeight: FontWeight.w700, color: cs.primary)),
-                const SizedBox(height: 6),
-                Text('$previewCal kcal / day', style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w900)),
-                const SizedBox(height: 4),
-                Text('Protein ${proteinG}g · Carbs ${carbsG}g · Fats ${fatsG}g · Target Weight ${_targetWeightCtrl.text} kg'),
-              ],
+      ],
+    );
+  }
+}
+
+class _MensuraStepTrack extends StatelessWidget {
+  final int currentStep;
+  final int totalSteps;
+
+  const _MensuraStepTrack({
+    required this.currentStep,
+    required this.totalSteps,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final inactiveColor =
+        isDark ? const Color(0xFF2E2E2E) : MensuraTokens.borderStrongLight;
+
+    return Row(
+      children: [
+        for (var i = 0; i < totalSteps; i++) ...[
+          Container(
+            width: 28,
+            height: 28,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: i <= currentStep
+                  ? MensuraTokens.activeCircleGradient
+                  : null,
+              color: i <= currentStep ? null : inactiveColor,
+              border: i <= currentStep
+                  ? Border.all(color: cs.onSurface.withValues(alpha: 0.2))
+                  : null,
+            ),
+            child: Text(
+              '${i + 1}',
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ),
-        ),
+          if (i < totalSteps - 1)
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                child: MensuraDashedDivider(
+                  color: i < currentStep ? cs.onSurface : inactiveColor,
+                ),
+              ),
+            ),
+        ],
       ],
     );
   }

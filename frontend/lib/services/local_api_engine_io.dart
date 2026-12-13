@@ -155,6 +155,56 @@ class LocalApiEngine {
         _SplitExerciseSpec(workoutId: 278, sets: 3, reps: 15, durationMins: 8, note: 'Core stability finisher'),
       ],
     ),
+    _WorkoutSplitSpec(
+      key: 'full_body',
+      title: 'Full Body',
+      subtitle: 'Balanced Compound Strength & Core',
+      targetMuscles: ['Legs', 'Chest', 'Back', 'Shoulders', 'Core'],
+      exercises: [
+        _SplitExerciseSpec(workoutId: 664, sets: 3, reps: 8, durationMins: 12, note: 'Lower body compound'),
+        _SplitExerciseSpec(workoutId: 608, sets: 3, reps: 10, durationMins: 12, note: 'Horizontal chest push'),
+        _SplitExerciseSpec(workoutId: 2365, sets: 3, reps: 10, durationMins: 10, note: 'Vertical back pull'),
+        _SplitExerciseSpec(workoutId: 632, sets: 3, reps: 10, durationMins: 10, note: 'Overhead shoulder press'),
+        _SplitExerciseSpec(workoutId: 278, sets: 3, reps: 15, durationMins: 6, note: 'Core finisher'),
+      ],
+    ),
+    _WorkoutSplitSpec(
+      key: 'arms_core',
+      title: 'Arms & Core',
+      subtitle: 'Biceps, Triceps, Dips & Abs',
+      targetMuscles: ['Biceps', 'Triceps', 'Abs', 'Obliques'],
+      exercises: [
+        _SplitExerciseSpec(workoutId: 333, sets: 4, reps: 12, durationMins: 10, note: 'Barbell/Dumbbell curls'),
+        _SplitExerciseSpec(workoutId: 329, sets: 4, reps: 12, durationMins: 10, note: 'Overhead triceps extension'),
+        _SplitExerciseSpec(workoutId: 120, sets: 3, reps: 10, durationMins: 8, note: 'Bodyweight dips'),
+        _SplitExerciseSpec(workoutId: 14, sets: 3, reps: 20, durationMins: 8, note: 'Controlled crunches'),
+        _SplitExerciseSpec(workoutId: 271, sets: 3, reps: 12, durationMins: 8, note: 'Oblique side plank hold'),
+      ],
+    ),
+    _WorkoutSplitSpec(
+      key: 'hiit_burn',
+      title: 'HIIT & Fat Burn',
+      subtitle: 'High-Output Conditioning & Cardio',
+      targetMuscles: ['Cardio', 'Full Body', 'Core'],
+      exercises: [
+        _SplitExerciseSpec(workoutId: 57, sets: 4, reps: 0, durationMins: 10, note: 'High-tempo rope skipping'),
+        _SplitExerciseSpec(workoutId: 123, sets: 4, reps: 15, durationMins: 12, note: 'Calisthenics circuit'),
+        _SplitExerciseSpec(workoutId: 36, sets: 1, reps: 0, durationMins: 15, note: 'Steady aerobic run'),
+        _SplitExerciseSpec(workoutId: 278, sets: 3, reps: 15, durationMins: 8, note: 'Plank tucks finisher'),
+      ],
+    ),
+    _WorkoutSplitSpec(
+      key: 'yoga_mobility',
+      title: 'Yoga & Mobility',
+      subtitle: 'Flexibility, Breath & Core Balance',
+      targetMuscles: ['Mobility', 'Spine', 'Core', 'Recovery'],
+      exercises: [
+        _SplitExerciseSpec(workoutId: 52, sets: 3, reps: 6, durationMins: 12, note: 'Surya Namaskar flow'),
+        _SplitExerciseSpec(workoutId: 50, sets: 1, reps: 0, durationMins: 15, note: 'Dynamic Power Yoga'),
+        _SplitExerciseSpec(workoutId: 49, sets: 1, reps: 0, durationMins: 12, note: 'Restorative Hatha Yoga'),
+        _SplitExerciseSpec(workoutId: 271, sets: 2, reps: 10, durationMins: 6, note: 'Side plank balance'),
+      ],
+    ),
   ];
 
   Future<void> init() {

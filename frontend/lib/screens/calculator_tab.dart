@@ -7,6 +7,7 @@ import '../models/models.dart';
 import '../services/api_client.dart';
 import '../services/barcode_image_reader.dart';
 import '../services/ml_food_labeler.dart';
+import '../theme/app_theme.dart';
 import '../widgets/calorie_widgets.dart';
 
 enum _FoodsSection { search, snap, plan, meals }
@@ -15,6 +16,8 @@ class CalculatorTab extends StatefulWidget {
   final ApiClient api;
   final String initialMealType;
   final String selectedDate;
+  final int snapTrigger;
+  final VoidCallback? onBackToToday;
   final VoidCallback onFoodLogged;
 
   const CalculatorTab({
@@ -22,6 +25,8 @@ class CalculatorTab extends StatefulWidget {
     required this.api,
     required this.initialMealType,
     required this.selectedDate,
+    this.snapTrigger = 0,
+    this.onBackToToday,
     required this.onFoodLogged,
   });
 
@@ -61,6 +66,9 @@ class _CalculatorTabState extends State<CalculatorTab> {
   void initState() {
     super.initState();
     _mealType = widget.initialMealType;
+    if (widget.snapTrigger > 0) {
+      _section = _FoodsSection.snap;
+    }
     _runSearch('');
     _loadSavedMeals();
   }
@@ -71,6 +79,9 @@ class _CalculatorTabState extends State<CalculatorTab> {
     if (oldWidget.initialMealType != widget.initialMealType) {
       _mealType = widget.initialMealType;
       _runSearch(_searchCtrl.text);
+    }
+    if (oldWidget.snapTrigger != widget.snapTrigger && widget.snapTrigger > 0) {
+      setState(() => _section = _FoodsSection.snap);
     }
   }
 
@@ -580,12 +591,44 @@ class _CalculatorTabState extends State<CalculatorTab> {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final todayIso = DateTime.now().toIso8601String().substring(0, 10);
+    final isPastDay = widget.selectedDate != todayIso;
+
     return Column(
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
           child: Column(
             children: [
+              if (isPastDay) ...[
+                Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: cs.secondaryContainer.withValues(alpha: 0.55),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.auto_awesome, size: 15, color: cs.secondary),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          'Adding food for past date: ${widget.selectedDate}',
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      if (widget.onBackToToday != null)
+                        TextButton(
+                          style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                          onPressed: widget.onBackToToday,
+                          child: const Text('Today'),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
               Align(
                 alignment: Alignment.centerLeft,
                 child: SingleChildScrollView(
@@ -708,138 +751,273 @@ class _CalculatorTabState extends State<CalculatorTab> {
   }
 
   Widget _buildSnapView(ColorScheme cs) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
       children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
+        Container(
+          decoration: MensuraTokens.cardDecoration(context, radius: 21),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (_snapBytes != null)
+                Image.memory(
+                  _snapBytes!,
+                  height: 220,
+                  width: double.infinity,
+                  fit: BoxFit.cover,
+                ),
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: isDark
+                                ? MensuraTokens.surfaceMutedDark
+                                : MensuraTokens.surfaceMutedLight,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: isDark
+                                  ? MensuraTokens.borderDark
+                                  : MensuraTokens.borderLight,
+                            ),
+                          ),
+                          child: Icon(
+                            Icons.camera_enhance_rounded,
+                            color: cs.primary,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'Snap Food Photo',
+                                style: TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w600,
+                                  letterSpacing: -0.5,
+                                ),
+                              ),
+                              Text(
+                                'Take or upload a meal photo to detect matching foods & calculate calories, macros & micros.',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: cs.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Text(
+                          'Date',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: cs.onSurfaceVariant,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: isDark
+                                ? MensuraTokens.surfaceMutedDark
+                                : MensuraTokens.borderLight,
+                            borderRadius: BorderRadius.circular(48),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.access_time_rounded,
+                                size: 13,
+                                color: cs.onSurfaceVariant,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                widget.selectedDate,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: cs.onSurfaceVariant,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (_mlDetectedLabels.isNotEmpty) ...[
+                      const SizedBox(height: 14),
+                      Text(
+                        'Items',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: cs.onSurface,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: _mlDetectedLabels
+                            .map(
+                              (lbl) => InkWell(
+                                borderRadius: BorderRadius.circular(45),
+                                onTap: () {
+                                  _snapHintCtrl.text = lbl;
+                                  _analyzeSnap();
+                                },
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 16,
+                                    vertical: 8,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    gradient: isDark
+                                        ? null
+                                        : MensuraTokens.darkButtonGradient,
+                                    color: isDark
+                                        ? MensuraTokens.surfaceMutedDark
+                                        : null,
+                                    borderRadius: BorderRadius.circular(45),
+                                    border: Border.all(
+                                      color: isDark
+                                          ? MensuraTokens.borderStrongDark
+                                          : MensuraTokens.inkSub,
+                                    ),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(
+                                        Icons.auto_awesome,
+                                        size: 13,
+                                        color: MensuraTokens.pillText,
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        lbl,
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          color: MensuraTokens.pillText,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            )
+                            .toList(),
+                      ),
+                    ],
+                    const SizedBox(height: 14),
+                    TextField(
+                      controller: _snapHintCtrl,
+                      decoration: const InputDecoration(
+                        labelText:
+                            'Optional dish hint (e.g. Masala Dosa, Chicken Biryani)',
+                        prefixIcon: Icon(Icons.auto_awesome_outlined),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 10,
+                      children: [
+                        if (!kIsWeb)
+                          FilledButton.icon(
+                            onPressed: _analyzingSnap
+                                ? null
+                                : () =>
+                                    _pickAndAnalyzePhoto(ImageSource.camera),
+                            icon: const Icon(Icons.photo_camera),
+                            label: const Text('Take Photo'),
+                          ),
+                        FilledButton.tonalIcon(
+                          onPressed: _analyzingSnap
+                              ? null
+                              : () =>
+                                  _pickAndAnalyzePhoto(ImageSource.gallery),
+                          icon: const Icon(Icons.photo_library_outlined),
+                          label: Text(
+                            kIsWeb ? 'Choose Food Photo' : 'Gallery',
+                          ),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: _analyzingSnap ? null : _analyzeSnap,
+                          icon: const Icon(Icons.manage_search),
+                          label: const Text('Detect Item'),
+                        ),
+                        TextButton.icon(
+                          onPressed: _configureGeminiKey,
+                          icon: const Icon(Icons.key_outlined, size: 17),
+                          label: const Text('AI Vision Key'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (_snapResult != null) ...[
+          const SizedBox(height: 12),
+          Container(
+            decoration: MensuraTokens.cardDecoration(context, radius: 18),
+            padding: const EdgeInsets.all(14),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
                   children: [
-                    Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: cs.primary.withValues(alpha: 0.14),
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      child: Icon(Icons.camera_enhance_rounded, color: cs.primary),
-                    ),
-                    const SizedBox(width: 12),
                     Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text('Snap Food Photo', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
-                          Text(
-                            'Take or upload a meal photo to detect matching foods & calculate calories, macros & micros.',
-                            style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
-                          ),
-                        ],
+                      child: Text(
+                        'Detected: ${_snapResult!.detectedLabel}',
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    Chip(
+                      label: Text(
+                        switch (_snapResult!.mode) {
+                          'ai_vision' =>
+                            '${_snapResult!.modelUsed ?? "Gemini 4 Hydrogen"} · ${(100 * _snapResult!.confidence).round()}%',
+                          'ml_kit_vision' =>
+                            'ML Kit ${(100 * _snapResult!.confidence).round()}%',
+                          'needs_hint' => 'Add Dish Hint',
+                          _ =>
+                            'Smart Match ${(100 * _snapResult!.confidence).round()}%',
+                        },
+                        style: const TextStyle(fontSize: 11),
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 14),
-                if (_snapBytes != null) ...[
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(14),
-                    child: Image.memory(_snapBytes!, height: 180, width: double.infinity, fit: BoxFit.cover),
-                  ),
-                  const SizedBox(height: 10),
-                  if (_mlDetectedLabels.isNotEmpty) ...[
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: _mlDetectedLabels
-                          .map(
-                            (lbl) => ActionChip(
-                              avatar: const Icon(Icons.auto_awesome, size: 15),
-                              label: Text(lbl),
-                              onPressed: () {
-                                _snapHintCtrl.text = lbl;
-                                _analyzeSnap();
-                              },
-                            ),
-                          )
-                          .toList(),
-                    ),
-                    const SizedBox(height: 10),
-                  ],
-                ],
-                TextField(
-                  controller: _snapHintCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Optional dish hint (e.g. Masala Dosa, Chicken Biryani)',
-                    prefixIcon: Icon(Icons.auto_awesome_outlined),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 10,
-                  runSpacing: 10,
-                  children: [
-                    if (!kIsWeb)
-                      FilledButton.icon(
-                        onPressed: _analyzingSnap ? null : () => _pickAndAnalyzePhoto(ImageSource.camera),
-                        icon: const Icon(Icons.photo_camera),
-                        label: const Text('Take Photo'),
-                      ),
-                    FilledButton.tonalIcon(
-                      onPressed: _analyzingSnap ? null : () => _pickAndAnalyzePhoto(ImageSource.gallery),
-                      icon: const Icon(Icons.photo_library_outlined),
-                      label: Text(kIsWeb ? 'Choose Food Photo' : 'Gallery'),
-                    ),
-                    OutlinedButton.icon(
-                      onPressed: _analyzingSnap ? null : _analyzeSnap,
-                      icon: const Icon(Icons.manage_search),
-                      label: const Text('Detect Item'),
-                    ),
-                    TextButton.icon(
-                      onPressed: _configureGeminiKey,
-                      icon: const Icon(Icons.key_outlined, size: 17),
-                      label: const Text('AI Vision Key'),
-                    ),
-                  ],
+                Text(
+                  _snapResult!.notes,
+                  style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
                 ),
               ],
-            ),
-          ),
-        ),
-        if (_snapResult != null) ...[
-          const SizedBox(height: 12),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          'Detected: ${_snapResult!.detectedLabel}',
-                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
-                        ),
-                      ),
-                      Chip(
-                        label: Text(
-                          switch (_snapResult!.mode) {
-                            'ai_vision' => '${_snapResult!.modelUsed ?? "Gemini 4 Hydrogen"} · ${(100 * _snapResult!.confidence).round()}%',
-                            'ml_kit_vision' => 'ML Kit ${(100 * _snapResult!.confidence).round()}%',
-                            'needs_hint' => 'Add Dish Hint',
-                            _ => 'Smart Match ${(100 * _snapResult!.confidence).round()}%',
-                          },
-                          style: const TextStyle(fontSize: 11),
-                        ),
-                      ),
-                    ],
-                  ),
-                  Text(_snapResult!.notes, style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
-                ],
-              ),
             ),
           ),
           const SizedBox(height: 10),
@@ -848,7 +1026,9 @@ class _CalculatorTabState extends State<CalculatorTab> {
               padding: const EdgeInsets.only(bottom: 10),
               child: FilledButton.icon(
                 onPressed: () async {
-                  final picked = _snapResult!.items.where((it) => _selectedSnapIds.contains(it.foodId)).toList();
+                  final picked = _snapResult!.items
+                      .where((it) => _selectedSnapIds.contains(it.foodId))
+                      .toList();
                   for (final f in picked) {
                     await widget.api.logFood(
                       diaryDate: widget.selectedDate,
@@ -864,12 +1044,16 @@ class _CalculatorTabState extends State<CalculatorTab> {
                   if (mounted) {
                     widget.onFoodLogged();
                     ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('Logged ${picked.length} plate items')),
+                      SnackBar(
+                        content: Text('Logged ${picked.length} plate items'),
+                      ),
                     );
                   }
                 },
                 icon: const Icon(Icons.playlist_add_check),
-                label: Text('Log ${_selectedSnapIds.length} Checked Plate Item(s)'),
+                label: Text(
+                  'Log ${_selectedSnapIds.length} Checked Plate Item(s)',
+                ),
               ),
             ),
           ..._snapResult!.items.map(
@@ -1060,16 +1244,17 @@ class _CalculatorTabState extends State<CalculatorTab> {
 
   Widget _buildFoodTile(FoodItem f, ColorScheme cs, {String? overrideMealType}) {
     final defCal = (f.caloriesPer100g * f.defaultMeasure.measureWeight) / 100.0;
-    return Card(
-      margin: const EdgeInsets.only(bottom: 8),
+    return MensuraCard(
+      margin: const EdgeInsets.only(bottom: 10),
+      radius: 18,
       child: InkWell(
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(18),
         onTap: () {
           if (overrideMealType != null) _mealType = overrideMealType;
           _openCalculator(f);
         },
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -1082,13 +1267,17 @@ class _CalculatorTabState extends State<CalculatorTab> {
                     Text(
                       f.foodName,
                       softWrap: true,
-                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15, height: 1.25),
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 15,
+                        height: 1.25,
+                      ),
                     ),
                     const SizedBox(height: 4),
                     Text(
                       '1 ${f.defaultMeasure.measureName} (${f.defaultMeasure.measureWeight.toStringAsFixed(0)}g) · ${f.caloriesPer100g.toStringAsFixed(0)} kcal/100g · P ${f.proteinPer100g.toStringAsFixed(1)}g',
                       softWrap: true,
-                      style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                      style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
                     ),
                   ],
                 ),
@@ -1097,9 +1286,22 @@ class _CalculatorTabState extends State<CalculatorTab> {
               Column(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  Text('${defCal.toStringAsFixed(0)} kcal', style: TextStyle(fontWeight: FontWeight.w800, color: cs.primary)),
+                  Text(
+                    '${defCal.toStringAsFixed(0)} kcal',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      color: cs.primary,
+                    ),
+                  ),
                   const SizedBox(height: 2),
-                  Text('Calc & Micros →', style: TextStyle(fontSize: 11, color: cs.primary, fontWeight: FontWeight.w600)),
+                  Text(
+                    'Calc & Micros →',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: cs.onSurfaceVariant,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
                 ],
               ),
             ],

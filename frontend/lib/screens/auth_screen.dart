@@ -20,7 +20,8 @@ class AuthScreen extends StatefulWidget {
   State<AuthScreen> createState() => _AuthScreenState();
 }
 
-class _AuthScreenState extends State<AuthScreen> with SingleTickerProviderStateMixin {
+class _AuthScreenState extends State<AuthScreen>
+    with SingleTickerProviderStateMixin {
   late final TabController _tabs;
   final _nameCtrl = TextEditingController();
   final _emailCtrl = TextEditingController();
@@ -34,6 +35,9 @@ class _AuthScreenState extends State<AuthScreen> with SingleTickerProviderStateM
   void initState() {
     super.initState();
     _tabs = TabController(length: 2, vsync: this);
+    _tabs.addListener(() {
+      if (mounted) setState(() {});
+    });
   }
 
   @override
@@ -92,94 +96,151 @@ class _AuthScreenState extends State<AuthScreen> with SingleTickerProviderStateM
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isLogin = _tabs.index == 0;
 
     return Scaffold(
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 480),
+            constraints: const BoxConstraints(maxWidth: 440),
             child: SingleChildScrollView(
-              padding: const EdgeInsets.all(20),
+              padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 20),
               child: Column(
                 children: [
                   Row(
                     mainAxisAlignment: MainAxisAlignment.end,
                     children: [
-                      IconButton.filledTonal(
-                        tooltip: 'Toggle Light/Dark',
-                        onPressed: () => widget.themeController.setMode(
-                          isDark ? ThemeMode.light : ThemeMode.dark,
+                      Container(
+                        decoration: MensuraTokens.cardDecoration(
+                          context,
+                          radius: 12,
+                          elevated: false,
                         ),
-                        icon: Icon(isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined),
+                        child: IconButton(
+                          tooltip: 'Toggle Light/Dark',
+                          onPressed: () => widget.themeController.setMode(
+                            isDark ? ThemeMode.light : ThemeMode.dark,
+                          ),
+                          icon: Icon(
+                            isDark
+                                ? Icons.light_mode_outlined
+                                : Icons.dark_mode_outlined,
+                            size: 20,
+                          ),
+                        ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 6),
-                  Container(
-                    padding: const EdgeInsets.all(6),
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(26),
-                      boxShadow: [
-                        BoxShadow(
-                          color: cs.primary.withValues(alpha: 0.24),
-                          blurRadius: 24,
-                          offset: const Offset(0, 10),
+                  const SizedBox(height: 18),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const VitalArcLogo(size: 46, borderRadius: 13),
+                      const SizedBox(width: 10),
+                      Text(
+                        'VitalArc',
+                        style: TextStyle(
+                          fontSize: 26,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.9,
+                          color: cs.onSurface,
                         ),
-                      ],
-                    ),
-                    child: const NutriPulseLogo(size: 80, borderRadius: 22),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 14),
-                  const Text(
-                    'NutriPulse',
-                    style: TextStyle(fontSize: 28, fontWeight: FontWeight.w900, letterSpacing: -0.5),
+                  Text(
+                    isLogin ? 'Welcome back' : 'Create account',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 28,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: -1.1,
+                      color: cs.onSurface,
+                    ),
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    'Smart Calorie & Macro Coach · Indian & Global Foods',
+                    isLogin
+                        ? 'Sign into your account'
+                        : 'Track calories, macros & streaks effortlessly',
                     textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant, fontWeight: FontWeight.w500),
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: cs.onSurfaceVariant,
+                      letterSpacing: -0.3,
+                    ),
                   ),
-                  const SizedBox(height: 18),
-                  Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(18),
-                      child: Column(
-                        children: [
-                          TabBar(
-                            controller: _tabs,
-                            labelColor: cs.primary,
-                            indicatorColor: cs.primary,
-                            tabs: const [
-                              Tab(text: 'Login'),
-                              Tab(text: 'Sign Up'),
-                            ],
-                          ),
-                          const SizedBox(height: 16),
-                          if (_error != null) ...[
-                            Container(
-                              width: double.infinity,
-                              padding: const EdgeInsets.all(10),
-                              decoration: BoxDecoration(
-                                color: cs.errorContainer,
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: Text(_error!, style: TextStyle(color: cs.onErrorContainer, fontSize: 12)),
-                            ),
-                            const SizedBox(height: 12),
-                          ],
-                          SizedBox(
-                            height: 280,
-                            child: TabBarView(
-                              controller: _tabs,
-                              children: [
-                                _buildLoginTab(),
-                                _buildSignupTab(),
-                              ],
-                            ),
-                          ),
-                        ],
+                  const SizedBox(height: 28),
+                  Container(
+                    padding: const EdgeInsets.all(4),
+                    decoration: BoxDecoration(
+                      color: isDark
+                          ? MensuraTokens.surfaceMutedDark
+                          : MensuraTokens.surfaceMutedLight,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: isDark
+                            ? MensuraTokens.borderDark
+                            : MensuraTokens.borderLight,
                       ),
+                    ),
+                    child: TabBar(
+                      controller: _tabs,
+                      dividerColor: Colors.transparent,
+                      indicatorSize: TabBarIndicatorSize.tab,
+                      indicator: BoxDecoration(
+                        color: cs.surface,
+                        borderRadius: BorderRadius.circular(10),
+                        boxShadow: isDark
+                            ? null
+                            : const [
+                                BoxShadow(
+                                  color: Color(0x0F000000),
+                                  blurRadius: 8,
+                                  offset: Offset(0, 2),
+                                ),
+                              ],
+                      ),
+                      labelColor: cs.onSurface,
+                      unselectedLabelColor: cs.onSurfaceVariant,
+                      labelStyle: const TextStyle(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 14,
+                      ),
+                      tabs: const [
+                        Tab(text: 'Login'),
+                        Tab(text: 'Sign Up'),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  if (_error != null) ...[
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: cs.errorContainer,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        _error!,
+                        style: TextStyle(
+                          color: cs.onErrorContainer,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                  ],
+                  SizedBox(
+                    height: 288,
+                    child: TabBarView(
+                      controller: _tabs,
+                      children: [
+                        _buildLoginTab(),
+                        _buildSignupTab(),
+                      ],
                     ),
                   ),
                 ],
@@ -196,7 +257,10 @@ class _AuthScreenState extends State<AuthScreen> with SingleTickerProviderStateM
       children: [
         TextField(
           controller: _emailCtrl,
-          decoration: const InputDecoration(labelText: 'Email or Phone'),
+          decoration: const InputDecoration(
+            labelText: 'Email or Phone',
+            hintText: 'Email address or phone',
+          ),
         ),
         const SizedBox(height: 12),
         TextField(
@@ -204,18 +268,26 @@ class _AuthScreenState extends State<AuthScreen> with SingleTickerProviderStateM
           obscureText: _obscurePassword,
           decoration: InputDecoration(
             labelText: 'Password',
+            hintText: 'Password',
             suffixIcon: IconButton(
-              icon: Icon(_obscurePassword ? Icons.visibility_outlined : Icons.visibility_off_outlined),
-              onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
+              icon: Icon(
+                _obscurePassword
+                    ? Icons.visibility_outlined
+                    : Icons.visibility_off_outlined,
+                size: 20,
+              ),
+              onPressed: () =>
+                  setState(() => _obscurePassword = !_obscurePassword),
             ),
           ),
         ),
-        const SizedBox(height: 20),
+        const SizedBox(height: 28),
         SizedBox(
           width: double.infinity,
-          child: FilledButton(
+          child: MensuraPrimaryButton(
+            label: _loading ? 'Signing in...' : 'Sign In',
+            trailingIcon: _loading ? null : Icons.login_rounded,
             onPressed: _loading ? null : _submitLogin,
-            child: Text(_loading ? 'Signing in...' : 'Sign In'),
           ),
         ),
       ],
@@ -229,13 +301,19 @@ class _AuthScreenState extends State<AuthScreen> with SingleTickerProviderStateM
         children: [
           TextField(
             controller: _nameCtrl,
-            decoration: const InputDecoration(labelText: 'Full Name'),
+            decoration: const InputDecoration(
+              labelText: 'Full Name',
+              hintText: 'Your full name',
+            ),
           ),
           const SizedBox(height: 10),
           TextField(
             controller: _emailCtrl,
             keyboardType: TextInputType.emailAddress,
-            decoration: const InputDecoration(labelText: 'Email Address'),
+            decoration: const InputDecoration(
+              labelText: 'Email Address',
+              hintText: 'you@example.com',
+            ),
           ),
           const SizedBox(height: 10),
           TextField(
@@ -243,9 +321,16 @@ class _AuthScreenState extends State<AuthScreen> with SingleTickerProviderStateM
             obscureText: _obscurePassword,
             decoration: InputDecoration(
               labelText: 'Password (6+ chars)',
+              hintText: 'Create a password',
               suffixIcon: IconButton(
-                icon: Icon(_obscurePassword ? Icons.visibility_outlined : Icons.visibility_off_outlined),
-                onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
+                icon: Icon(
+                  _obscurePassword
+                      ? Icons.visibility_outlined
+                      : Icons.visibility_off_outlined,
+                  size: 20,
+                ),
+                onPressed: () =>
+                    setState(() => _obscurePassword = !_obscurePassword),
               ),
             ),
           ),
@@ -254,12 +339,15 @@ class _AuthScreenState extends State<AuthScreen> with SingleTickerProviderStateM
             'Next: you will set your Goal, Height, Current & Target Weight.',
             style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 16),
           SizedBox(
             width: double.infinity,
-            child: FilledButton(
+            child: MensuraPrimaryButton(
+              label: _loading
+                  ? 'Creating Account...'
+                  : 'Create Account & Continue',
+              trailingIcon: _loading ? null : Icons.arrow_forward_rounded,
               onPressed: _loading ? null : _submitSignup,
-              child: Text(_loading ? 'Creating Account...' : 'Create Account & Continue'),
             ),
           ),
         ],
