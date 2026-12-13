@@ -844,7 +844,7 @@ class _CalculatorTabState extends State<CalculatorTab> {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Icon(
-                                Icons.access_time_rounded,
+                                Icons.timer_outlined,
                                 size: 13,
                                 color: cs.onSurfaceVariant,
                               ),

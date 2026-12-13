@@ -286,7 +286,7 @@ class _AuthScreenState extends State<AuthScreen>
           width: double.infinity,
           child: MensuraPrimaryButton(
             label: _loading ? 'Signing in...' : 'Sign In',
-            trailingIcon: _loading ? null : Icons.login_rounded,
+            trailingIcon: _loading ? null : Icons.arrow_forward,
             onPressed: _loading ? null : _submitLogin,
           ),
         ),
@@ -346,7 +346,7 @@ class _AuthScreenState extends State<AuthScreen>
               label: _loading
                   ? 'Creating Account...'
                   : 'Create Account & Continue',
-              trailingIcon: _loading ? null : Icons.arrow_forward_rounded,
+              trailingIcon: _loading ? null : Icons.arrow_forward,
               onPressed: _loading ? null : _submitSignup,
             ),
           ),
