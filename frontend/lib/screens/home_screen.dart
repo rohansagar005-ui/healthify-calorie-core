@@ -518,16 +518,6 @@ class _MensuraBottomAppBar extends StatelessWidget {
     final Color centerIconColor = isMensura
         ? (isDark ? MensuraTokens.inkDarker : Colors.white)
         : cs.onPrimary;
-    final List<BoxShadow>? centerShadow = isDark
-        ? null
-        : [
-            BoxShadow(
-              color: (isMensura ? Colors.black : cs.primary)
-                  .withValues(alpha: 0.28),
-              blurRadius: 14,
-              offset: const Offset(0, 6),
-            ),
-          ];
 
     Widget navItem({
       required int tabIdx,
@@ -631,28 +621,28 @@ class _MensuraBottomAppBar extends StatelessWidget {
           top: -18,
           child: Tooltip(
             message: 'Scan Your Meal',
-            child: Material(
-              color: Colors.transparent,
-              shape: const CircleBorder(),
-              child: InkWell(
-                onTap: () => onSelectTab(2),
-                customBorder: const CircleBorder(),
-                child: Ink(
-                  width: 56,
-                  height: 56,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    gradient: centerGrad,
-                    border: Border.all(
-                      color: centerBorder,
-                      width: selectedIndex == 2 ? 2.2 : 1.5,
-                    ),
-                    boxShadow: centerShadow,
-                  ),
+            child: Container(
+              width: 56,
+              height: 56,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: centerGrad,
+                border: Border.all(
+                  color: centerBorder,
+                  width: selectedIndex == 2 ? 2.2 : 1.5,
+                ),
+              ),
+              child: Material(
+                type: MaterialType.transparency,
+                shape: const CircleBorder(),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: () => onSelectTab(2),
+                  customBorder: const CircleBorder(),
                   child: Center(
                     child: _AnimatedFruitFoodIcon(
                       color: centerIconColor,
-                      size: 28,
+                      size: 32,
                       animate: animateFood,
                     ),
                   ),
@@ -709,7 +699,7 @@ class _AnimatedFruitFoodIconState extends State<_AnimatedFruitFoodIcon>
     _cycleTimer = Timer.periodic(const Duration(milliseconds: 2400), (_) {
       if (!mounted) return;
       _spinCtrl.forward(from: 0);
-      setState(() => _foodIdx = (_foodIdx + 1) % 4);
+      setState(() => _foodIdx = (_foodIdx + 1) % 5);
     });
   }
 
@@ -776,81 +766,222 @@ class _FruitFoodPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final w = size.width;
     final h = size.height;
-    final fill = Paint()
-      ..color = color
-      ..style = PaintingStyle.fill;
-    final stroke = Paint()
-      ..color = color
+    final rect = Offset.zero & size;
+    final rimPaint = Paint()
+      ..color = const Color(0x28000000)
       ..style = PaintingStyle.stroke
-      ..strokeWidth = w * 0.085
-      ..strokeCap = StrokeCap.round
+      ..strokeWidth = w * 0.045
       ..strokeJoin = StrokeJoin.round;
 
-    switch (foodIndex % 4) {
+    switch (foodIndex % 5) {
       case 0:
-        // Apple silhouette with leaf & stem
+        // Juicy Red Apple with stem, emerald leaf, and specular shine
         final body = Path()
-          ..moveTo(w * 0.50, h * 0.30)
-          ..cubicTo(w * 0.32, h * 0.22, w * 0.16, h * 0.36, w * 0.19, h * 0.58)
-          ..cubicTo(w * 0.21, h * 0.76, w * 0.35, h * 0.88, w * 0.45, h * 0.85)
-          ..quadraticBezierTo(w * 0.50, h * 0.82, w * 0.55, h * 0.85)
-          ..cubicTo(w * 0.65, h * 0.88, w * 0.79, h * 0.76, w * 0.81, h * 0.58)
-          ..cubicTo(w * 0.84, h * 0.36, w * 0.68, h * 0.22, w * 0.50, h * 0.30)
+          ..moveTo(w * 0.50, h * 0.29)
+          ..cubicTo(w * 0.30, h * 0.20, w * 0.14, h * 0.36, w * 0.18, h * 0.60)
+          ..cubicTo(w * 0.21, h * 0.80, w * 0.36, h * 0.90, w * 0.46, h * 0.86)
+          ..quadraticBezierTo(w * 0.50, h * 0.83, w * 0.54, h * 0.86)
+          ..cubicTo(w * 0.64, h * 0.90, w * 0.79, h * 0.80, w * 0.82, h * 0.60)
+          ..cubicTo(w * 0.86, h * 0.36, w * 0.70, h * 0.20, w * 0.50, h * 0.29)
           ..close();
-        canvas.drawPath(body, fill);
+        canvas.drawPath(
+          body,
+          Paint()
+            ..shader = const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0xFFFF6B6B), Color(0xFFDC2626), Color(0xFF991B1B)],
+            ).createShader(rect),
+        );
+        canvas.drawPath(body, rimPaint);
         canvas.drawLine(
           Offset(w * 0.50, h * 0.31),
-          Offset(w * 0.53, h * 0.14),
-          stroke,
+          Offset(w * 0.52, h * 0.14),
+          Paint()
+            ..color = const Color(0xFF78350F)
+            ..strokeWidth = w * 0.075
+            ..strokeCap = StrokeCap.round,
         );
         final leaf = Path()
-          ..moveTo(w * 0.53, h * 0.22)
-          ..quadraticBezierTo(w * 0.70, h * 0.11, w * 0.75, h * 0.24)
-          ..quadraticBezierTo(w * 0.63, h * 0.29, w * 0.53, h * 0.22)
+          ..moveTo(w * 0.52, h * 0.22)
+          ..quadraticBezierTo(w * 0.71, h * 0.09, w * 0.77, h * 0.24)
+          ..quadraticBezierTo(w * 0.63, h * 0.30, w * 0.52, h * 0.22)
           ..close();
-        canvas.drawPath(leaf, fill);
+        canvas.drawPath(
+          leaf,
+          Paint()
+            ..shader = const LinearGradient(
+              colors: [Color(0xFF4ADE80), Color(0xFF16A34A)],
+            ).createShader(rect),
+        );
+        final shine = Path()
+          ..moveTo(w * 0.31, h * 0.41)
+          ..quadraticBezierTo(w * 0.26, h * 0.50, w * 0.29, h * 0.58);
+        canvas.drawPath(
+          shine,
+          Paint()
+            ..color = Colors.white.withValues(alpha: 0.7)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = w * 0.055
+            ..strokeCap = StrokeCap.round,
+        );
       case 1:
-        // Citrus / Orange slice wheel
-        final c = Offset(w * 0.5, h * 0.5);
-        final r = w * 0.38;
-        canvas.drawCircle(c, r, stroke);
-        canvas.drawCircle(c, w * 0.06, fill);
-        for (var i = 0; i < 6; i++) {
-          final a = i * (math.pi / 3) - math.pi / 2;
-          canvas.drawLine(
-            Offset(c.dx + math.cos(a) * w * 0.08, c.dy + math.sin(a) * w * 0.08),
-            Offset(c.dx + math.cos(a) * (r - w * 0.05), c.dy + math.sin(a) * (r - w * 0.05)),
-            stroke..strokeWidth = w * 0.065,
+        // Sunny Orange with green leaf sprout & segment shine
+        final center = Offset(w * 0.50, h * 0.55);
+        final r = w * 0.34;
+        canvas.drawCircle(
+          center,
+          r,
+          Paint()
+            ..shader = const RadialGradient(
+              center: Alignment(-0.35, -0.35),
+              radius: 1.0,
+              colors: [Color(0xFFFDE047), Color(0xFFF97316), Color(0xFFC2410C)],
+            ).createShader(Rect.fromCircle(center: center, radius: r)),
+        );
+        canvas.drawCircle(center, r, rimPaint);
+        final topLeaf = Path()
+          ..moveTo(w * 0.50, h * 0.22)
+          ..quadraticBezierTo(w * 0.68, h * 0.08, w * 0.74, h * 0.20)
+          ..quadraticBezierTo(w * 0.60, h * 0.27, w * 0.50, h * 0.22)
+          ..close();
+        canvas.drawPath(topLeaf, Paint()..color = const Color(0xFF22C55E));
+        canvas.drawArc(
+          Rect.fromCircle(center: center, radius: r * 0.65),
+          -math.pi * 0.82,
+          math.pi * 0.42,
+          false,
+          Paint()
+            ..color = Colors.white.withValues(alpha: 0.65)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = w * 0.055
+            ..strokeCap = StrokeCap.round,
+        );
+      case 2:
+        // Fresh Watermelon Wedge with rind, pith, red flesh & seeds
+        final rind = Path()
+          ..moveTo(w * 0.12, h * 0.58)
+          ..quadraticBezierTo(w * 0.50, h * 0.94, w * 0.88, h * 0.58)
+          ..lineTo(w * 0.50, h * 0.16)
+          ..close();
+        canvas.drawPath(rind, Paint()..color = const Color(0xFF16A34A));
+        canvas.drawPath(rind, rimPaint);
+        final pith = Path()
+          ..moveTo(w * 0.18, h * 0.55)
+          ..quadraticBezierTo(w * 0.50, h * 0.85, w * 0.82, h * 0.55)
+          ..lineTo(w * 0.50, h * 0.20)
+          ..close();
+        canvas.drawPath(pith, Paint()..color = const Color(0xFFDCFCE7));
+        final flesh = Path()
+          ..moveTo(w * 0.22, h * 0.53)
+          ..quadraticBezierTo(w * 0.50, h * 0.78, w * 0.78, h * 0.53)
+          ..lineTo(w * 0.50, h * 0.22)
+          ..close();
+        canvas.drawPath(
+          flesh,
+          Paint()
+            ..shader = const LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Color(0xFFFB7185), Color(0xFFE11D48)],
+            ).createShader(rect),
+        );
+        final seedPaint = Paint()..color = const Color(0xFF1F2937);
+        for (final p in [
+          Offset(w * 0.43, h * 0.48),
+          Offset(w * 0.57, h * 0.48),
+          Offset(w * 0.50, h * 0.57),
+        ]) {
+          canvas.drawOval(
+            Rect.fromCenter(center: p, width: w * 0.05, height: h * 0.08),
+            seedPaint,
           );
         }
-      case 2:
-        // Watermelon wedge with rind arc
-        final slice = Path()
-          ..moveTo(w * 0.50, h * 0.20)
-          ..lineTo(w * 0.85, h * 0.67)
-          ..quadraticBezierTo(w * 0.50, h * 0.84, w * 0.15, h * 0.67)
+      case 3:
+        // Sliced Avocado with dark skin, lime flesh, and glossy brown pit
+        final skin = Path()
+          ..moveTo(w * 0.50, h * 0.12)
+          ..cubicTo(w * 0.67, h * 0.12, w * 0.78, h * 0.46, w * 0.76, h * 0.66)
+          ..cubicTo(w * 0.74, h * 0.84, w * 0.63, h * 0.90, w * 0.50, h * 0.90)
+          ..cubicTo(w * 0.37, h * 0.90, w * 0.26, h * 0.84, w * 0.24, h * 0.66)
+          ..cubicTo(w * 0.22, h * 0.46, w * 0.33, h * 0.12, w * 0.50, h * 0.12)
           ..close();
-        canvas.drawPath(slice, stroke);
+        canvas.drawPath(skin, Paint()..color = const Color(0xFF166534));
+        canvas.drawPath(skin, rimPaint);
         final flesh = Path()
-          ..moveTo(w * 0.50, h * 0.28)
-          ..lineTo(w * 0.74, h * 0.61)
-          ..quadraticBezierTo(w * 0.50, h * 0.73, w * 0.26, h * 0.61)
+          ..moveTo(w * 0.50, h * 0.18)
+          ..cubicTo(w * 0.63, h * 0.18, w * 0.71, h * 0.47, w * 0.70, h * 0.65)
+          ..cubicTo(w * 0.68, h * 0.79, w * 0.60, h * 0.84, w * 0.50, h * 0.84)
+          ..cubicTo(w * 0.40, h * 0.84, w * 0.32, h * 0.79, w * 0.30, h * 0.65)
+          ..cubicTo(w * 0.29, h * 0.47, w * 0.37, h * 0.18, w * 0.50, h * 0.18)
           ..close();
-        canvas.drawPath(flesh, fill);
+        canvas.drawPath(
+          flesh,
+          Paint()
+            ..shader = const RadialGradient(
+              center: Alignment(0, 0.2),
+              radius: 0.9,
+              colors: [Color(0xFFECFCCB), Color(0xFFA3E635), Color(0xFF65A30D)],
+            ).createShader(rect),
+        );
+        final pitCenter = Offset(w * 0.50, h * 0.62);
+        canvas.drawCircle(
+          pitCenter,
+          w * 0.15,
+          Paint()
+            ..shader = const RadialGradient(
+              center: Alignment(-0.3, -0.3),
+              radius: 0.9,
+              colors: [Color(0xFFD97706), Color(0xFF78350F)],
+            ).createShader(Rect.fromCircle(center: pitCenter, radius: w * 0.15)),
+        );
+        canvas.drawCircle(
+          Offset(w * 0.45, h * 0.57),
+          w * 0.035,
+          Paint()..color = Colors.white.withValues(alpha: 0.65),
+        );
       default:
-        // Curved banana with stem & tip
+        // Golden Banana with brown stem, tip, and peel highlight
         final banana = Path()
-          ..moveTo(w * 0.20, h * 0.72)
-          ..cubicTo(w * 0.48, h * 0.78, w * 0.74, h * 0.56, w * 0.76, h * 0.24)
-          ..quadraticBezierTo(w * 0.82, h * 0.18, w * 0.86, h * 0.26)
-          ..cubicTo(w * 0.88, h * 0.64, w * 0.56, h * 0.90, w * 0.20, h * 0.80)
-          ..quadraticBezierTo(w * 0.13, h * 0.77, w * 0.20, h * 0.72)
+          ..moveTo(w * 0.19, h * 0.71)
+          ..cubicTo(w * 0.48, h * 0.77, w * 0.74, h * 0.54, w * 0.75, h * 0.22)
+          ..quadraticBezierTo(w * 0.81, h * 0.16, w * 0.86, h * 0.24)
+          ..cubicTo(w * 0.88, h * 0.64, w * 0.56, h * 0.91, w * 0.19, h * 0.80)
+          ..quadraticBezierTo(w * 0.12, h * 0.76, w * 0.19, h * 0.71)
           ..close();
-        canvas.drawPath(banana, fill);
+        canvas.drawPath(
+          banana,
+          Paint()
+            ..shader = const LinearGradient(
+              begin: Alignment.topRight,
+              end: Alignment.bottomLeft,
+              colors: [Color(0xFFFEF08A), Color(0xFFFACC15), Color(0xFFCA8A04)],
+            ).createShader(rect),
+        );
+        canvas.drawPath(banana, rimPaint);
         canvas.drawLine(
-          Offset(w * 0.78, h * 0.23),
-          Offset(w * 0.81, h * 0.14),
-          stroke,
+          Offset(w * 0.78, h * 0.21),
+          Offset(w * 0.81, h * 0.12),
+          Paint()
+            ..color = const Color(0xFF78350F)
+            ..strokeWidth = w * 0.07
+            ..strokeCap = StrokeCap.round,
+        );
+        canvas.drawCircle(
+          Offset(w * 0.17, h * 0.76),
+          w * 0.04,
+          Paint()..color = const Color(0xFF78350F),
+        );
+        final ridge = Path()
+          ..moveTo(w * 0.30, h * 0.76)
+          ..cubicTo(w * 0.55, h * 0.77, w * 0.75, h * 0.58, w * 0.79, h * 0.34);
+        canvas.drawPath(
+          ridge,
+          Paint()
+            ..color = Colors.white.withValues(alpha: 0.55)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = w * 0.04
+            ..strokeCap = StrokeCap.round,
         );
     }
   }
