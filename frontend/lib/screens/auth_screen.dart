@@ -107,31 +107,7 @@ class _AuthScreenState extends State<AuthScreen>
               padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 20),
               child: Column(
                 children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      Container(
-                        decoration: MensuraTokens.cardDecoration(
-                          context,
-                          radius: 12,
-                          elevated: false,
-                        ),
-                        child: IconButton(
-                          tooltip: 'Toggle Light/Dark',
-                          onPressed: () => widget.themeController.setMode(
-                            isDark ? ThemeMode.light : ThemeMode.dark,
-                          ),
-                          icon: Icon(
-                            isDark
-                                ? Icons.light_mode_outlined
-                                : Icons.dark_mode_outlined,
-                            size: 20,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 18),
+                  const SizedBox(height: 32),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [

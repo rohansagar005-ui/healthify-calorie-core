@@ -14,6 +14,7 @@ class TrackersTab extends StatefulWidget {
   final String selectedDate;
   final TrackerDailyState? state;
   final VoidCallback onChanged;
+  final Future<void> Function()? onRefresh;
   final StepCounterController? stepController;
   final VoidCallback? onBackToToday;
 
@@ -23,6 +24,7 @@ class TrackersTab extends StatefulWidget {
     required this.selectedDate,
     required this.state,
     required this.onChanged,
+    this.onRefresh,
     this.stepController,
     this.onBackToToday,
   });
@@ -296,28 +298,39 @@ class _TrackersTabState extends State<TrackersTab> {
       _buildProgressPhotosCard(t, cs),
     ];
 
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final cols = constraints.maxWidth >= 900 ? 2 : 1;
-        if (cols == 1) {
-          return ListView.separated(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 108),
-            itemCount: cards.length,
-            separatorBuilder: (_, _) => const SizedBox(height: 12),
-            itemBuilder: (_, i) => cards[i],
-          );
+    return RefreshIndicator(
+      onRefresh: () async {
+        if (widget.onRefresh != null) {
+          await widget.onRefresh!();
+        } else {
+          widget.onChanged();
         }
-        return SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 108),
-          child: Wrap(
-            spacing: 14,
-            runSpacing: 14,
-            children: cards
-                .map((c) => SizedBox(width: (constraints.maxWidth - 46) / 2, child: c))
-                .toList(),
-          ),
-        );
       },
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final cols = constraints.maxWidth >= 900 ? 2 : 1;
+          if (cols == 1) {
+            return ListView.separated(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 108),
+              itemCount: cards.length,
+              separatorBuilder: (_, _) => const SizedBox(height: 12),
+              itemBuilder: (_, i) => cards[i],
+            );
+          }
+          return SingleChildScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 108),
+            child: Wrap(
+              spacing: 14,
+              runSpacing: 14,
+              children: cards
+                  .map((c) => SizedBox(width: (constraints.maxWidth - 46) / 2, child: c))
+                  .toList(),
+            ),
+          );
+        },
+      ),
     );
   }
 

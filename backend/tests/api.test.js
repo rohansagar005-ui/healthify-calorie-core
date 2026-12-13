@@ -202,6 +202,13 @@ test('custom food, daily food log CRUD, and history', async () => {
   assert.equal(daily.data.consumed.calories, 300);
   assert.equal(daily.data.meals[0].entries.length, 1);
 
+  // Empty search prioritizes recently logged foods first
+  const recentSearch = await req('GET', '/api/v1/foods/search?q=', null, accessToken);
+  assert.equal(recentSearch.status, 200);
+  assert.ok(recentSearch.data.recent_count >= 1);
+  assert.equal(recentSearch.data.items[0].food_id, customId);
+  assert.equal(recentSearch.data.items[0].is_custom_food, true);
+
   const updated = await req(
     'PATCH',
     `/api/v1/foodlog/${logRes.data.entry.id}`,

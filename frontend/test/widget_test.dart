@@ -339,8 +339,18 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.byType(NavigationBar), findsOneWidget);
+    // Simplified 4-tab bottom bar + center Scan Your Meal + VitalArc Home title + top-right date button
+    expect(find.text('VitalArc'), findsOneWidget);
+    expect(find.text('Home'), findsOneWidget);
+    expect(find.text('Workouts'), findsOneWidget);
+    expect(find.text('Scan Your Meal'), findsOneWidget);
+    expect(find.text('Trackers'), findsOneWidget);
+    expect(find.text('Profile'), findsOneWidget);
+    expect(find.byTooltip('Change Date'), findsOneWidget);
+    expect(find.byIcon(Icons.refresh), findsNothing);
+    expect(find.byTooltip('Toggle Light/Dark'), findsNothing);
     expect(find.byType(NavigationRail), findsNothing);
+
     await tester.scrollUntilVisible(
       find.text('Daily Micronutrients'),
       200,
@@ -348,9 +358,10 @@ void main() {
     );
     expect(find.text('Daily Micronutrients'), findsOneWidget);
 
-    // Switch to Foods -> verify complete unwrapped food name, Diet Plan, and Snap Photo
-    await tester.tap(find.text('Foods').last);
+    // Switch to Foods & Scan via center Scan Your Meal -> verify recent header, unwrapped food name, and Snap Photo
+    await tester.tap(find.text('Scan Your Meal'));
     await tester.pumpAndSettle();
+    expect(find.text('Recent & Suggested Foods'), findsOneWidget);
     final longFoodFinder = find.text('Home Made High Protein Paneer Tikka Masala With Jeera Brown Rice');
     expect(longFoodFinder, findsOneWidget);
     final longFoodWidget = tester.widget<Text>(longFoodFinder);
@@ -372,18 +383,31 @@ void main() {
     await tester.scrollUntilVisible(find.text('Daily Progress Photos'), 200);
     expect(find.text('Daily Progress Photos'), findsOneWidget);
 
-    // Switch to Workouts -> verify Push / Pull / Legs / Upper / Down (Lower) splits
+    // Switch to Workouts -> Screen 1 (Done) -> tap Add Workout -> Screen 2 (Splits)
     await tester.tap(find.text('Workouts').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Add Workout'), findsOneWidget);
+    await tester.tap(find.text('Add Workout'));
     await tester.pumpAndSettle();
     for (final splitLabel in ['Push', 'Pull', 'Legs', 'Upper', 'Down (Lower)']) {
       expect(find.text(splitLabel), findsOneWidget);
     }
 
+    // Switch to Profile -> verify Light/Dark mode setting lives in Profile
+    await tester.tap(find.text('Profile').last);
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Design & Themes'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    expect(find.text('Design & Themes'), findsOneWidget);
+
     // Web/Desktop viewport (1280x800) -> NavigationRail
     tester.view.physicalSize = const Size(1280, 800);
     await tester.pumpAndSettle();
     expect(find.byType(NavigationRail), findsOneWidget);
-    expect(find.byType(NavigationBar), findsNothing);
+    expect(find.text('Scan Your Meal'), findsNothing);
   });
 
   testWidgets('OnboardingScreen asks new user for goal, height, weight and goal weight', (tester) async {
@@ -704,6 +728,9 @@ void main() {
         ),
       ),
     );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Add Workout'));
     await tester.pumpAndSettle();
 
     expect(find.text('Tap for step guide →'), findsOneWidget);
@@ -1070,6 +1097,9 @@ void main() {
         ),
       ),
     );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Add Workout'));
     await tester.pumpAndSettle();
 
     expect(find.text('Full Body'), findsOneWidget);

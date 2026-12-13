@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../models/models.dart';
 import '../services/api_client.dart';
 import '../services/barcode_image_reader.dart';
@@ -41,6 +42,7 @@ class _CalculatorTabState extends State<CalculatorTab> {
   Timer? _debounce;
 
   List<FoodItem> _results = [];
+  List<FoodItem> _recentCache = [];
   List<SavedMeal> _savedMeals = [];
   List<DietPlanMeal> _dietPlan = [];
   bool _loading = false;
@@ -69,8 +71,42 @@ class _CalculatorTabState extends State<CalculatorTab> {
     if (widget.snapTrigger > 0) {
       _section = _FoodsSection.snap;
     }
-    _runSearch('');
+    _initRecentAndSearch();
     _loadSavedMeals();
+  }
+
+  Future<void> _initRecentAndSearch() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString('recent_foods_v1');
+      if (raw != null && raw.isNotEmpty) {
+        final decoded = jsonDecode(raw) as List<dynamic>;
+        _recentCache = decoded
+            .map((e) => FoodItem.fromJson(e as Map<String, dynamic>))
+            .toList();
+        if (mounted && _results.isEmpty) {
+          setState(() => _results = List<FoodItem>.from(_recentCache));
+        }
+      }
+    } catch (_) {}
+    await _runSearch('');
+  }
+
+  Future<void> _recordRecentFood(FoodItem food) async {
+    _recentCache.removeWhere(
+      (f) => f.foodId == food.foodId && f.isCustomFood == food.isCustomFood,
+    );
+    _recentCache.insert(0, food);
+    if (_recentCache.length > 12) {
+      _recentCache = _recentCache.sublist(0, 12);
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        'recent_foods_v1',
+        jsonEncode(_recentCache.map((e) => e.toJson()).toList()),
+      );
+    } catch (_) {}
   }
 
   @override
@@ -138,6 +174,19 @@ class _CalculatorTabState extends State<CalculatorTab> {
         setState(() {
           if (append) {
             _results.addAll(items);
+          } else if (query.trim().isEmpty && _recentCache.isNotEmpty) {
+            final filteredRecent = _category.isEmpty
+                ? _recentCache
+                : _recentCache
+                    .where((f) => f.foodCategory == _category)
+                    .toList();
+            final seen = <String>{};
+            final merged = <FoodItem>[];
+            for (final f in [...filteredRecent, ...items]) {
+              final k = '${f.isCustomFood ? 'c' : 'f'}:${f.foodId}';
+              if (seen.add(k)) merged.add(f);
+            }
+            _results = merged;
           } else {
             _results = items;
           }
@@ -397,10 +446,13 @@ class _CalculatorTabState extends State<CalculatorTab> {
       ),
     );
     if (logged == true && mounted) {
+      await _recordRecentFood(food);
       widget.onFoodLogged();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Logged ${food.foodName}')),
-      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Logged ${food.foodName}')),
+        );
+      }
     }
   }
 
@@ -1188,57 +1240,89 @@ class _CalculatorTabState extends State<CalculatorTab> {
         ),
       );
     }
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final isWide = constraints.maxWidth >= 800;
-        if (!isWide) {
-          return ListView.builder(
+    final showRecentHeader = _searchCtrl.text.trim().isEmpty;
+    return RefreshIndicator(
+      onRefresh: () => _runSearch(_searchCtrl.text),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final isWide = constraints.maxWidth >= 800;
+          if (!isWide) {
+            return ListView.builder(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+              itemCount: (showRecentHeader ? 1 : 0) + list.length + (_hasMore ? 1 : 0),
+              itemBuilder: (_, idx) {
+                if (showRecentHeader && idx == 0) {
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Text(
+                      'Recent & Suggested Foods',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ),
+                  );
+                }
+                final itemIdx = idx - (showRecentHeader ? 1 : 0);
+                if (itemIdx >= list.length) {
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Center(
+                      child: OutlinedButton(
+                        onPressed: _loadingMore ? null : () => _runSearch(_searchCtrl.text, append: true),
+                        child: Text(_loadingMore ? 'Loading more...' : 'Load More Foods'),
+                      ),
+                    ),
+                  );
+                }
+                return _buildFoodTile(list[itemIdx], cs);
+              },
+            );
+          }
+          return ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-            itemCount: list.length + (_hasMore ? 1 : 0),
-            itemBuilder: (_, idx) {
-              if (idx >= list.length) {
-                return Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8),
+            children: [
+              if (showRecentHeader)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(
+                    'Recent & Suggested Foods',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: cs.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                children: list
+                    .map(
+                      (f) => SizedBox(
+                        width: (constraints.maxWidth - 42) / 2,
+                        child: _buildFoodTile(f, cs),
+                      ),
+                    )
+                    .toList(),
+              ),
+              if (_hasMore)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
                   child: Center(
                     child: OutlinedButton(
                       onPressed: _loadingMore ? null : () => _runSearch(_searchCtrl.text, append: true),
                       child: Text(_loadingMore ? 'Loading more...' : 'Load More Foods'),
                     ),
                   ),
-                );
-              }
-              return _buildFoodTile(list[idx], cs);
-            },
-          );
-        }
-        return ListView(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-          children: [
-            Wrap(
-              spacing: 10,
-              runSpacing: 8,
-              children: list
-                  .map(
-                    (f) => SizedBox(
-                      width: (constraints.maxWidth - 42) / 2,
-                      child: _buildFoodTile(f, cs),
-                    ),
-                  )
-                  .toList(),
-            ),
-            if (_hasMore)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                child: Center(
-                  child: OutlinedButton(
-                    onPressed: _loadingMore ? null : () => _runSearch(_searchCtrl.text, append: true),
-                    child: Text(_loadingMore ? 'Loading more...' : 'Load More Foods'),
-                  ),
                 ),
-              ),
-          ],
-        );
-      },
+            ],
+          );
+        },
+      ),
     );
   }
 

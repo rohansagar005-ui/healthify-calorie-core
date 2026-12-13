@@ -11,6 +11,7 @@ class ProfileTab extends StatefulWidget {
   final ThemeController themeController;
   final List<HistoryDay> history;
   final GamificationSnapshot? gamification;
+  final Future<void> Function()? onRefresh;
   final void Function(String dateIso, {bool openFoods})? onSelectHistoryDate;
   final void Function(UserProfile updated) onProfileUpdated;
   final VoidCallback onLoggedOut;
@@ -22,6 +23,7 @@ class ProfileTab extends StatefulWidget {
     required this.themeController,
     required this.history,
     this.gamification,
+    this.onRefresh,
     this.onSelectHistoryDate,
     required this.onProfileUpdated,
     required this.onLoggedOut,
@@ -195,8 +197,15 @@ class _ProfileTabState extends State<ProfileTab> {
           ),
         );
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(18, 18, 18, 108),
+    return RefreshIndicator(
+      onRefresh: () async {
+        if (widget.onRefresh != null) {
+          await widget.onRefresh!();
+        }
+      },
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(18, 18, 18, 108),
       children: [
         // Mensura Centered Avatar Header
         Column(
@@ -251,9 +260,9 @@ class _ProfileTabState extends State<ProfileTab> {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceAround,
                 children: [
-                  _StatBox('BMR', '${u.bmr.round()} kcal'),
-                  _StatBox('TDEE', '${u.tdee.round()} kcal'),
-                  _StatBox('Daily Budget', '${u.dailyCalorieBudget} kcal'),
+                  Expanded(child: _StatBox('BMR', '${u.bmr.round()} kcal')),
+                  Expanded(child: _StatBox('TDEE', '${u.tdee.round()} kcal')),
+                  Expanded(child: _StatBox('Budget', '${u.dailyCalorieBudget} kcal')),
                 ],
               ),
             ),
@@ -848,6 +857,7 @@ class _ProfileTabState extends State<ProfileTab> {
           ),
         ),
       ],
+    ),
     );
   }
 }
@@ -864,6 +874,7 @@ class _StatBox extends StatelessWidget {
       children: [
         Text(
           value,
+          overflow: TextOverflow.ellipsis,
           style: TextStyle(
             fontSize: 15,
             fontWeight: FontWeight.w700,
@@ -873,6 +884,7 @@ class _StatBox extends StatelessWidget {
         const SizedBox(height: 2),
         Text(
           label,
+          overflow: TextOverflow.ellipsis,
           style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
         ),
       ],

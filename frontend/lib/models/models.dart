@@ -171,6 +171,20 @@ class MicroNutrients {
         zinc: zinc * factor,
         isEstimated: isEstimated,
       );
+
+  Map<String, dynamic> toJson() => {
+        'sugar': sugar,
+        'saturated_fats': saturatedFats,
+        'cholesterol': cholesterol,
+        'sodium': sodium,
+        'calcium': calcium,
+        'iron': iron,
+        'vitamin_c': vitaminC,
+        'vitamin_a': vitaminA,
+        'magnesium': magnesium,
+        'zinc': zinc,
+        'is_estimated': isEstimated,
+      };
 }
 
 class FoodMeasure {
@@ -192,6 +206,13 @@ class FoodMeasure {
         measureName: (json['measure_name'] as String?) ?? 'grams',
         measureWeight: (json['measure_weight'] as num?)?.toDouble() ?? 1.0,
       );
+
+  Map<String, dynamic> toJson() => {
+        'measure_id': measureId,
+        'food_id': foodId,
+        'measure_name': measureName,
+        'measure_weight': measureWeight,
+      };
 
   @override
   bool operator ==(Object other) =>
@@ -241,6 +262,21 @@ class PfcfRatio {
       fibreBalance: bal['fibre'] as String?,
     );
   }
+
+  Map<String, dynamic> toJson() => {
+        'percentages': {
+          'protein': proteinPct,
+          'fats': fatsPct,
+          'carbs': carbsPct,
+          'fibre': fibrePct,
+        },
+        'balance': {
+          'protein': proteinBalance,
+          'fats': fatsBalance,
+          'carbs': carbsBalance,
+          'fibre': fibreBalance,
+        },
+      };
 }
 
 class FoodItem {
@@ -305,6 +341,24 @@ class FoodItem {
       pfcf: PfcfRatio.fromJson((json['pfcf'] as Map<String, dynamic>?) ?? {}),
     );
   }
+
+  Map<String, dynamic> toJson() => {
+        'food_id': foodId,
+        'is_custom_food': isCustomFood,
+        'food_name': foodName,
+        'food_category': foodCategory,
+        'food_group': foodGroup,
+        'image_url': imageUrl,
+        'calories_per_100g': caloriesPer100g,
+        'protein_per_100g': proteinPer100g,
+        'fats_per_100g': fatsPer100g,
+        'carbs_per_100g': carbsPer100g,
+        'fibre_per_100g': fibrePer100g,
+        'micros_per_100g': microsPer100g.toJson(),
+        'default_measure': defaultMeasure.toJson(),
+        'measures': measures.map((m) => m.toJson()).toList(),
+        'pfcf': pfcf.toJson(),
+      };
 }
 
 class SnapAnalysisResult {

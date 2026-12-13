@@ -14,13 +14,13 @@ class DiaryTab extends StatelessWidget {
   final List<WorkoutLogEntry> workouts;
   final bool loading;
   final String selectedDate;
-  final void Function(int dayDelta) onChangeDate;
+  final void Function(int dayDelta)? onChangeDate;
   final void Function(String dateIso)? onSelectDate;
   final VoidCallback onRefresh;
-  final void Function(String mealType) onAddToMeal;
+  final void Function(String mealType)? onAddToMeal;
   final VoidCallback onOpenWorkouts;
-  final VoidCallback onOpenTrackers;
-  final Future<void> Function(int deltaMl) onQuickWater;
+  final VoidCallback? onOpenTrackers;
+  final Future<void> Function(int deltaMl)? onQuickWater;
   final Future<void> Function(FoodLogEntry entry, double newQty) onUpdateQuantity;
   final Future<void> Function(int entryId) onDeleteEntry;
 
@@ -28,20 +28,20 @@ class DiaryTab extends StatelessWidget {
     super.key,
     this.userName = '',
     required this.summary,
-    required this.trackers,
+    this.trackers,
     this.streaks,
     this.gamification,
     this.history = const [],
     required this.workouts,
     required this.loading,
     required this.selectedDate,
-    required this.onChangeDate,
+    this.onChangeDate,
     this.onSelectDate,
     required this.onRefresh,
-    required this.onAddToMeal,
+    this.onAddToMeal,
     required this.onOpenWorkouts,
-    required this.onOpenTrackers,
-    required this.onQuickWater,
+    this.onOpenTrackers,
+    this.onQuickWater,
     required this.onUpdateQuantity,
     required this.onDeleteEntry,
   });
@@ -99,7 +99,7 @@ class DiaryTab extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Text('Could not load diary'),
+            const Text('Could not load progress'),
             const SizedBox(height: 8),
             FilledButton(onPressed: onRefresh, child: const Text('Retry')),
           ],
@@ -109,7 +109,6 @@ class DiaryTab extends StatelessWidget {
 
     final cs = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final t = trackers;
     final firstName = userName.trim().isEmpty
         ? ''
         : userName.trim().split(RegExp(r'\s+')).first;
@@ -139,7 +138,7 @@ class DiaryTab extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 16, 18, 12),
+                  padding: const EdgeInsets.fromLTRB(18, 16, 18, 14),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
@@ -147,7 +146,7 @@ class DiaryTab extends StatelessWidget {
                         child: Text(
                           "Today's Summary",
                           style: TextStyle(
-                            fontSize: 13.5,
+                            fontSize: 14,
                             fontWeight: FontWeight.w600,
                             letterSpacing: -0.2,
                           ),
@@ -183,7 +182,7 @@ class DiaryTab extends StatelessWidget {
                   ),
                 ),
                 Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  padding: const EdgeInsets.symmetric(horizontal: 18),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
@@ -214,64 +213,46 @@ class DiaryTab extends StatelessWidget {
                     ],
                   ),
                 ),
-                const SizedBox(height: 14),
+                const SizedBox(height: 16),
                 const Padding(
                   padding: EdgeInsets.symmetric(horizontal: 16),
                   child: MensuraDashedDivider(),
                 ),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
-                        children: [
-                          CalorieRing(
-                            consumed: data.netCalories,
-                            budget: data.budgetCalories,
-                            size: constraints.maxWidth < 430 ? 98 : 112,
-                            subtitle: 'net of ${data.budgetCalories}',
-                          ),
-                          const SizedBox(width: 14),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                MacroBar(
-                                  label: 'Protein',
-                                  value: data.consumedProtein,
-                                  target: data.budgetProteinG,
-                                  color: cs.primary,
-                                ),
-                                const SizedBox(height: 7),
-                                MacroBar(
-                                  label: 'Carbs',
-                                  value: data.consumedCarbs,
-                                  target: data.budgetCarbsG,
-                                  color: const Color(0xFF3E7CB1),
-                                ),
-                                const SizedBox(height: 7),
-                                MacroBar(
-                                  label: 'Fats',
-                                  value: data.consumedFats,
-                                  target: data.budgetFatsG,
-                                  color: const Color(0xFFD97706),
-                                ),
-                                const SizedBox(height: 7),
-                                MacroBar(
-                                  label: 'Fibre',
-                                  value: data.consumedFibre,
-                                  target: data.budgetFibreG,
-                                  color: const Color(0xFF7B61FF),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
+                      MacroBar(
+                        label: 'Protein',
+                        value: data.consumedProtein,
+                        target: data.budgetProteinG,
+                        color: cs.primary,
+                      ),
+                      const SizedBox(height: 7),
+                      MacroBar(
+                        label: 'Carbs',
+                        value: data.consumedCarbs,
+                        target: data.budgetCarbsG,
+                        color: const Color(0xFF3E7CB1),
+                      ),
+                      const SizedBox(height: 7),
+                      MacroBar(
+                        label: 'Fats',
+                        value: data.consumedFats,
+                        target: data.budgetFatsG,
+                        color: const Color(0xFFD97706),
+                      ),
+                      const SizedBox(height: 7),
+                      MacroBar(
+                        label: 'Fibre',
+                        value: data.consumedFibre,
+                        target: data.budgetFibreG,
+                        color: const Color(0xFF7B61FF),
                       ),
                       const SizedBox(height: 12),
                       Text(
-                        'Eaten ${data.consumedCalories.round()} - Burned ${data.totalBurnedCalories.round()} = Net ${data.netCalories.round()} kcal',
+                        'Eaten ${data.consumedCalories.round()} - Burned ${data.totalBurnedCalories.round()} = Net ${data.netCalories.round()} / ${data.budgetCalories} kcal',
                         style: TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.w500,
@@ -324,30 +305,22 @@ class DiaryTab extends StatelessWidget {
             ),
           );
 
-          final quickStrip = _QuickTrackerGrid(
-            trackers: t,
-            burnedTotal: data.totalBurnedCalories,
-            isWide: isWide,
-            onQuickWater: onQuickWater,
-            onOpenTrackers: onOpenTrackers,
-            onOpenWorkouts: onOpenWorkouts,
-          );
-
-          final mealCards = data.meals.map((meal) {
+          final loggedMeals = data.meals.where((m) => m.entries.isNotEmpty).toList();
+          final mealCards = loggedMeals.map((meal) {
             final overMeal = meal.caloriesConsumed > meal.calorieBudget;
             final style = _mealStyle(meal.mealType, cs);
-            return Container(
+            return MensuraCard(
               margin: const EdgeInsets.only(bottom: 12),
-              decoration: MensuraTokens.cardDecoration(context, radius: 21),
-              padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
+              radius: 21,
+              padding: const EdgeInsets.all(14),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
                     children: [
                       Container(
-                        width: 44,
-                        height: 44,
+                        width: 42,
+                        height: 42,
                         decoration: BoxDecoration(
                           color: isDark
                               ? MensuraTokens.surfaceMutedDark
@@ -359,7 +332,7 @@ class DiaryTab extends StatelessWidget {
                                 : MensuraTokens.borderLight,
                           ),
                         ),
-                        child: Icon(style.$1, size: 20, color: style.$2),
+                        child: Icon(style.$1, size: 19, color: style.$2),
                       ),
                       const SizedBox(width: 12),
                       Expanded(
@@ -385,93 +358,68 @@ class DiaryTab extends StatelessWidget {
                           ],
                         ),
                       ),
-                      InkWell(
-                        onTap: () => onAddToMeal(meal.mealType),
-                        borderRadius: BorderRadius.circular(11),
-                        child: Tooltip(
-                          message: 'Add to ${meal.displayName}',
-                          child: Container(
-                            width: 36,
-                            height: 36,
-                            decoration: BoxDecoration(
-                              color: isDark
-                                  ? MensuraTokens.surfaceMutedDark
-                                  : MensuraTokens.surfaceMutedLight,
-                              borderRadius: BorderRadius.circular(11),
-                              border: Border.all(
-                                color: isDark
-                                    ? MensuraTokens.borderDark
-                                    : MensuraTokens.borderStrongLight,
-                              ),
-                            ),
-                            child: Icon(Icons.add, size: 19, color: cs.onSurface),
-                          ),
-                        ),
-                      ),
                     ],
                   ),
-                  if (meal.entries.isNotEmpty) ...[
-                    const SizedBox(height: 12),
-                    const MensuraDashedDivider(),
-                    const SizedBox(height: 8),
-                    ...meal.entries.map(
-                      (e) => Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 6),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.center,
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    e.foodName,
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w600,
-                                      fontSize: 13.5,
-                                    ),
+                  const SizedBox(height: 12),
+                  const MensuraDashedDivider(),
+                  const SizedBox(height: 8),
+                  ...meal.entries.map(
+                    (e) => Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  e.foodName,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 13.5,
                                   ),
-                                  const SizedBox(height: 3),
-                                  Text(
-                                    '${e.quantity} ${e.measureName} (${(e.quantity * e.measureWeight).toStringAsFixed(0)}g) · C: ${e.carbs.toStringAsFixed(1)}g · P: ${e.protein.toStringAsFixed(1)}g · F: ${e.fats.toStringAsFixed(1)}g',
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      color: cs.onSurfaceVariant,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Text(
-                              '${e.calories.toStringAsFixed(0)} kcal',
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w700,
-                                fontSize: 12.5,
-                              ),
-                            ),
-                            PopupMenuButton<String>(
-                              padding: EdgeInsets.zero,
-                              onSelected: (action) {
-                                if (action == 'edit') _promptEditQty(context, e);
-                                if (action == 'delete') onDeleteEntry(e.id);
-                              },
-                              itemBuilder: (_) => const [
-                                PopupMenuItem(
-                                  value: 'edit',
-                                  child: Text('Edit quantity'),
                                 ),
-                                PopupMenuItem(
-                                  value: 'delete',
-                                  child: Text('Delete'),
+                                const SizedBox(height: 3),
+                                Text(
+                                  '${e.quantity} ${e.measureName} (${(e.quantity * e.measureWeight).toStringAsFixed(0)}g) · C: ${e.carbs.toStringAsFixed(1)}g · P: ${e.protein.toStringAsFixed(1)}g · F: ${e.fats.toStringAsFixed(1)}g',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: cs.onSurfaceVariant,
+                                  ),
                                 ),
                               ],
                             ),
-                          ],
-                        ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            '${e.calories.toStringAsFixed(0)} kcal',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 12.5,
+                            ),
+                          ),
+                          PopupMenuButton<String>(
+                            padding: EdgeInsets.zero,
+                            onSelected: (action) {
+                              if (action == 'edit') _promptEditQty(context, e);
+                              if (action == 'delete') onDeleteEntry(e.id);
+                            },
+                            itemBuilder: (_) => const [
+                              PopupMenuItem(
+                                value: 'edit',
+                                child: Text('Edit quantity'),
+                              ),
+                              PopupMenuItem(
+                                value: 'delete',
+                                child: Text('Delete'),
+                              ),
+                            ],
+                          ),
+                        ],
                       ),
                     ),
-                  ],
+                  ),
                 ],
               ),
             );
@@ -481,88 +429,88 @@ class DiaryTab extends StatelessWidget {
             margin: const EdgeInsets.only(bottom: 12),
             radius: 21,
             padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      width: 44,
-                      height: 44,
-                      decoration: BoxDecoration(
-                        color: isDark
-                            ? MensuraTokens.surfaceMutedDark
-                            : MensuraTokens.surfaceMutedLight,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(
+            child: InkWell(
+              borderRadius: BorderRadius.circular(18),
+              onTap: onOpenWorkouts,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 42,
+                        height: 42,
+                        decoration: BoxDecoration(
                           color: isDark
-                              ? MensuraTokens.borderDark
-                              : MensuraTokens.borderLight,
+                              ? MensuraTokens.surfaceMutedDark
+                              : MensuraTokens.surfaceMutedLight,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: isDark
+                                ? MensuraTokens.borderDark
+                                : MensuraTokens.borderLight,
+                          ),
                         ),
-                      ),
-                      child: Icon(
-                        Icons.fitness_center,
-                        size: 20,
-                        color: cs.onSurface,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            'Workouts & Activity Burn',
-                            style: TextStyle(
-                              fontSize: 15.5,
-                              fontWeight: FontWeight.w600,
-                              letterSpacing: -0.3,
-                            ),
-                          ),
-                          Text(
-                            '-${data.totalBurnedCalories.toStringAsFixed(0)} kcal burned (Workouts ${data.workoutBurnedCalories.toStringAsFixed(0)} + Steps ${data.stepsBurnedCalories.toStringAsFixed(0)})',
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              color: cs.onSurfaceVariant,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    IconButton(
-                      onPressed: onOpenWorkouts,
-                      icon: const Icon(Icons.chevron_right),
-                      tooltip: 'Open Workouts',
-                    ),
-                  ],
-                ),
-                if (workouts.isNotEmpty) ...[
-                  const SizedBox(height: 10),
-                  const MensuraDashedDivider(),
-                  const SizedBox(height: 6),
-                  ...workouts.map(
-                    (w) => ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      title: Text(
-                        w.workoutName,
-                        style: const TextStyle(fontWeight: FontWeight.w600),
-                      ),
-                      subtitle: Text(
-                        '${w.durationMins.toStringAsFixed(0)} mins · ${w.met.toStringAsFixed(1)} MET',
-                      ),
-                      trailing: Text(
-                        '-${w.caloriesBurned.toStringAsFixed(0)} kcal',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w700,
+                        child: Icon(
+                          Icons.fitness_center,
+                          size: 19,
                           color: cs.onSurface,
                         ),
                       ),
-                    ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Workouts & Activity Burn',
+                              style: TextStyle(
+                                fontSize: 15.5,
+                                fontWeight: FontWeight.w600,
+                                letterSpacing: -0.3,
+                              ),
+                            ),
+                            Text(
+                              '-${data.totalBurnedCalories.toStringAsFixed(0)} kcal burned (Workouts ${data.workoutBurnedCalories.toStringAsFixed(0)} + Steps ${data.stepsBurnedCalories.toStringAsFixed(0)})',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: cs.onSurfaceVariant,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const Icon(Icons.chevron_right),
+                    ],
                   ),
+                  if (workouts.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    const MensuraDashedDivider(),
+                    const SizedBox(height: 6),
+                    ...workouts.map(
+                      (w) => ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(
+                          w.workoutName,
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                        subtitle: Text(
+                          '${w.durationMins.toStringAsFixed(0)} mins · ${w.met.toStringAsFixed(1)} MET',
+                        ),
+                        trailing: Text(
+                          '-${w.caloriesBurned.toStringAsFixed(0)} kcal',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            color: cs.onSurface,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
           );
 
@@ -573,29 +521,9 @@ class DiaryTab extends StatelessWidget {
           final isPastDay = selectedDate != todayIso;
 
           return ListView(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 108),
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 110),
             children: [
-              _DateHeader(
-                selectedDate: selectedDate,
-                onChangeDate: onChangeDate,
-                onSelectDate: onSelectDate,
-              ),
-              const SizedBox(height: 10),
-              _QuickWeekStrip(
-                selectedDate: selectedDate,
-                history: history,
-                onSelectDate: (d) {
-                  if (onSelectDate != null) {
-                    onSelectDate!(d);
-                  } else {
-                    final diff = DateTime.parse(d)
-                        .difference(DateTime.parse(selectedDate))
-                        .inDays;
-                    if (diff != 0) onChangeDate(diff);
-                  }
-                },
-              ),
-              const SizedBox(height: 16),
               Column(
                 children: [
                   Text(
@@ -636,7 +564,7 @@ class DiaryTab extends StatelessWidget {
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          'Editing past day ($selectedDate). Tap + on any meal to add missed food.',
+                          'Viewing $selectedDate',
                           style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w600,
@@ -651,11 +579,6 @@ class DiaryTab extends StatelessWidget {
                         onPressed: () {
                           if (onSelectDate != null) {
                             onSelectDate!(todayIso);
-                          } else {
-                            final diff = DateTime.parse(todayIso)
-                                .difference(DateTime.parse(selectedDate))
-                                .inDays;
-                            if (diff != 0) onChangeDate(diff);
                           }
                         },
                         child: const Text('Today'),
@@ -670,25 +593,25 @@ class DiaryTab extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Expanded(flex: 6, child: heroCard),
-                    const SizedBox(width: 14),
-                    Expanded(flex: 5, child: quickStrip),
+                    if (gamificationCard != null) ...[
+                      const SizedBox(width: 14),
+                      Expanded(flex: 5, child: gamificationCard),
+                    ],
                   ],
                 )
               else ...[
                 heroCard,
-                const SizedBox(height: 14),
-                quickStrip,
-              ],
-              if (gamificationCard != null) ...[
-                const SizedBox(height: 12),
-                gamificationCard,
+                if (gamificationCard != null) ...[
+                  const SizedBox(height: 12),
+                  gamificationCard,
+                ],
               ],
               const SizedBox(height: 12),
               microsCard,
               if (streaks != null && streaks!.badges.isNotEmpty) ...[
                 const SizedBox(height: 12),
-                Container(
-                  decoration: MensuraTokens.cardDecoration(context, radius: 18),
+                MensuraCard(
+                  radius: 18,
                   padding: const EdgeInsets.symmetric(
                     horizontal: 16,
                     vertical: 14,
@@ -756,335 +679,37 @@ class DiaryTab extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 12),
-              if (isWide)
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(child: Column(children: mealCards.take(3).toList())),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        children: [...mealCards.skip(3), workoutCard],
+              if (mealCards.isEmpty)
+                MensuraCard(
+                  margin: const EdgeInsets.only(bottom: 12),
+                  radius: 18,
+                  padding: const EdgeInsets.all(18),
+                  child: Column(
+                    children: [
+                      Icon(
+                        Icons.restaurant_menu_rounded,
+                        size: 28,
+                        color: cs.onSurfaceVariant,
                       ),
-                    ),
-                  ],
+                      const SizedBox(height: 8),
+                      Text(
+                        'No meals logged yet. Tap Scan Your Meal below to log food.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
                 )
-              else ...[
+              else
                 ...mealCards,
-                workoutCard,
-              ],
+              workoutCard,
             ],
           );
         },
       ),
-    );
-  }
-}
-
-class _QuickTrackerGrid extends StatelessWidget {
-  final TrackerDailyState? trackers;
-  final double burnedTotal;
-  final bool isWide;
-  final Future<void> Function(int deltaMl) onQuickWater;
-  final VoidCallback onOpenTrackers;
-  final VoidCallback onOpenWorkouts;
-
-  const _QuickTrackerGrid({
-    required this.trackers,
-    required this.burnedTotal,
-    required this.isWide,
-    required this.onQuickWater,
-    required this.onOpenTrackers,
-    required this.onOpenWorkouts,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final t = trackers;
-
-    Widget tile({
-      required IconData icon,
-      required Color iconColor,
-      required String title,
-      required String value,
-      required VoidCallback onTap,
-      Widget? trailing,
-    }) {
-      return MensuraCard(
-        radius: 18,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(18),
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.all(13),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      width: 28,
-                      height: 28,
-                      decoration: BoxDecoration(
-                        color: isDark
-                            ? MensuraTokens.surfaceMutedDark
-                            : MensuraTokens.surfaceMutedLight,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Icon(icon, size: 16, color: iconColor),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        title,
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w600,
-                          fontSize: 13,
-                        ),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    ?trailing,
-                  ],
-                ),
-                Text(
-                  value,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 13.5,
-                    letterSpacing: -0.3,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-    }
-
-    return GridView.count(
-      crossAxisCount: 2,
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      mainAxisSpacing: 10,
-      crossAxisSpacing: 10,
-      childAspectRatio: isWide ? 1.55 : 1.72,
-      children: [
-        tile(
-          icon: Icons.water_drop,
-          iconColor: Colors.blue.shade500,
-          title: 'Water',
-          value: t != null ? '${t.waterMl} / ${t.waterGoalMl} ml' : '--',
-          onTap: onOpenTrackers,
-          trailing: InkWell(
-            onTap: () => onQuickWater(250),
-            child: Icon(Icons.add_circle, color: cs.primary, size: 22),
-          ),
-        ),
-        tile(
-          icon: Icons.directions_walk,
-          iconColor: cs.onSurface,
-          title: 'Steps',
-          value: t != null ? '${t.steps} / ${t.stepsGoal}' : '--',
-          onTap: onOpenTrackers,
-        ),
-        tile(
-          icon: Icons.monitor_weight_outlined,
-          iconColor: cs.onSurface,
-          title: 'Weight',
-          value: t != null
-              ? '${t.currentWeightKg.toStringAsFixed(1)} kg (BMI ${t.bmi.toStringAsFixed(1)})'
-              : '--',
-          onTap: onOpenTrackers,
-        ),
-        tile(
-          icon: Icons.local_fire_department,
-          iconColor: Colors.deepOrange,
-          title: 'Burned',
-          value: '-${burnedTotal.toStringAsFixed(0)} kcal',
-          onTap: onOpenWorkouts,
-        ),
-      ],
-    );
-  }
-}
-
-class _DateHeader extends StatelessWidget {
-  final String selectedDate;
-  final void Function(int delta) onChangeDate;
-  final void Function(String dateIso)? onSelectDate;
-
-  const _DateHeader({
-    required this.selectedDate,
-    required this.onChangeDate,
-    this.onSelectDate,
-  });
-
-  Future<void> _pickDate(BuildContext context) async {
-    final iso = await showVitalDatePickerDialog(
-      context,
-      initialDateIso: selectedDate,
-    );
-    if (iso == null) return;
-    if (onSelectDate != null) {
-      onSelectDate!(iso);
-    } else {
-      final diff =
-          DateTime.parse(iso).difference(DateTime.parse(selectedDate)).inDays;
-      if (diff != 0) onChangeDate(diff);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final today = DateTime.now().toIso8601String().substring(0, 10);
-    final isToday = selectedDate == today;
-    final cs = Theme.of(context).colorScheme;
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        IconButton(
-          onPressed: () => onChangeDate(-1),
-          icon: const Icon(Icons.chevron_left),
-        ),
-        Flexible(
-          child: InkWell(
-            borderRadius: BorderRadius.circular(12),
-            onTap: () => _pickDate(context),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Flexible(
-                    child: Text(
-                      isToday ? 'Today · $selectedDate' : selectedDate,
-                      style: const TextStyle(
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: -0.3,
-                      ),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Icon(Icons.view_week_outlined, size: 16, color: cs.primary),
-                ],
-              ),
-            ),
-          ),
-        ),
-        IconButton(
-          onPressed: isToday ? null : () => onChangeDate(1),
-          icon: const Icon(Icons.chevron_right),
-        ),
-      ],
-    );
-  }
-}
-
-class _QuickWeekStrip extends StatelessWidget {
-  final String selectedDate;
-  final List<HistoryDay> history;
-  final void Function(String dateIso) onSelectDate;
-
-  const _QuickWeekStrip({
-    required this.selectedDate,
-    required this.history,
-    required this.onSelectDate,
-  });
-
-  static const _weekdays = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final now = DateTime.now();
-    final todayDate = DateTime(now.year, now.month, now.day);
-    final loggedDates = {
-      for (final h in history)
-        if (h.calories > 0) h.diaryDate,
-    };
-
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: List.generate(7, (idx) {
-        final d = todayDate.subtract(Duration(days: 6 - idx));
-        final iso =
-            '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
-        final selected = iso == selectedDate;
-        final hasLog = loggedDates.contains(iso);
-        final dayInitial = idx == 6 ? 'Today' : _weekdays[d.weekday - 1];
-
-        return InkWell(
-          borderRadius: BorderRadius.circular(24),
-          onTap: () => onSelectDate(iso),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                dayInitial,
-                style: TextStyle(
-                  fontSize: 9.5,
-                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                  color: selected ? cs.onSurface : cs.onSurfaceVariant,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Container(
-                width: 36,
-                height: 36,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  gradient: selected ? MensuraTokens.activeCircleGradient : null,
-                  color: selected
-                      ? null
-                      : (isDark
-                          ? const Color(0xFF222222)
-                          : const Color(0xFFE4E4E4)),
-                  border: selected
-                      ? Border.all(
-                          color: cs.onSurface.withValues(alpha: 0.25),
-                          width: 1.2,
-                        )
-                      : null,
-                ),
-                child: Text(
-                  '${d.day}',
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: selected
-                        ? Colors.white
-                        : (isDark
-                            ? const Color(0xFFD4D4D4)
-                            : const Color(0xFF525252)),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 4),
-              Container(
-                width: 5,
-                height: 5,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: selected
-                      ? cs.onSurface
-                      : (hasLog
-                          ? cs.primary.withValues(alpha: 0.45)
-                          : Colors.transparent),
-                ),
-              ),
-            ],
-          ),
-        );
-      }),
     );
   }
 }
@@ -1112,8 +737,8 @@ class _GamificationForecastCard extends StatelessWidget {
             ? '+${p.monthlyChangeKg.toStringAsFixed(1)} kg'
             : '0.0 kg');
 
-    return Container(
-      decoration: MensuraTokens.cardDecoration(context, radius: 18),
+    return MensuraCard(
+      radius: 18,
       padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

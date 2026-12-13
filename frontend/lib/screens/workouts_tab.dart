@@ -13,7 +13,9 @@ class WorkoutsTab extends StatefulWidget {
   final String selectedDate;
   final List<WorkoutLogEntry> workoutLogs;
   final VoidCallback onWorkoutChanged;
+  final Future<void> Function()? onRefresh;
   final VoidCallback? onBackToToday;
+  final bool initialShowAddScreen;
 
   const WorkoutsTab({
     super.key,
@@ -22,7 +24,9 @@ class WorkoutsTab extends StatefulWidget {
     required this.selectedDate,
     required this.workoutLogs,
     required this.onWorkoutChanged,
+    this.onRefresh,
     this.onBackToToday,
+    this.initialShowAddScreen = false,
   });
 
   @override
@@ -37,6 +41,7 @@ class _WorkoutsTabState extends State<WorkoutsTab> {
   List<YogaGuideline> _yoga = [];
   String _selectedSplitKey = 'push';
   String _defaultSplitKey = 'push';
+  late bool _addingMode;
   bool _showSplits = true;
   String _category = '';
   bool _loading = false;
@@ -47,6 +52,7 @@ class _WorkoutsTabState extends State<WorkoutsTab> {
   @override
   void initState() {
     super.initState();
+    _addingMode = widget.initialShowAddScreen;
     _initSplitsAndPrefs();
     _runSearch('');
     _loadYoga();
@@ -419,6 +425,7 @@ class _WorkoutsTabState extends State<WorkoutsTab> {
     );
     if (logged == true) {
       widget.onWorkoutChanged();
+      if (mounted) setState(() => _addingMode = false);
     }
   }
 
@@ -588,6 +595,7 @@ class _WorkoutsTabState extends State<WorkoutsTab> {
                             );
                             widget.onWorkoutChanged();
                             if (ctx.mounted) Navigator.pop(ctx);
+                            if (mounted) setState(() => _addingMode = false);
                           } finally {
                             if (ctx.mounted) setSheet(() => saving = false);
                           }
@@ -728,6 +736,7 @@ class _WorkoutsTabState extends State<WorkoutsTab> {
                                       }
                                     }
                                     widget.onWorkoutChanged();
+                                    if (mounted) setState(() => _addingMode = false);
                                     if (context.mounted) {
                                       ScaffoldMessenger.of(context).showSnackBar(
                                         SnackBar(content: Text('Logged full ${activeSplit.title} split (-${activeSplit.totalEstimatedCalories.round()} kcal)')),
@@ -797,6 +806,7 @@ class _WorkoutsTabState extends State<WorkoutsTab> {
                                             reps: ex.sets * ex.reps,
                                           );
                                           widget.onWorkoutChanged();
+                                          if (mounted) setState(() => _addingMode = false);
                                         },
                                         child: Text('-${ex.estimatedCaloriesBurned.round()} kcal'),
                                       ),
@@ -862,9 +872,20 @@ class _WorkoutsTabState extends State<WorkoutsTab> {
           ),
         ),
         if (_loading) const Padding(padding: EdgeInsets.only(top: 6), child: LinearProgressIndicator(minHeight: 2)),
+        if (_searchCtrl.text.trim().isEmpty && _results.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Text(
+              'Recent & Popular Workouts',
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: cs.onSurfaceVariant),
+            ),
+          ),
+        ],
         const SizedBox(height: 8),
         Expanded(
           child: ListView.builder(
+            padding: const EdgeInsets.only(bottom: 84),
             itemCount: _results.length,
             itemBuilder: (_, i) {
               final w = _results[i];
@@ -888,137 +909,230 @@ class _WorkoutsTabState extends State<WorkoutsTab> {
       ],
     );
 
-    final logsPane = Card(
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+    final totalMins = widget.workoutLogs.fold<double>(0, (s, e) => s + e.durationMins);
+    final todayIso = DateTime.now().toIso8601String().substring(0, 10);
+    final isPastDay = widget.selectedDate != todayIso;
+
+    if (!_addingMode) {
+      return RefreshIndicator(
+        onRefresh: () async {
+          if (widget.onRefresh != null) {
+            await widget.onRefresh!();
+          } else {
+            widget.onWorkoutChanged();
+          }
+        },
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 110),
           children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Expanded(
-                  child: Text(
-                    'Workouts (${widget.selectedDate})',
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
-                  ),
+            if (isPastDay) ...[
+              Container(
+                width: double.infinity,
+                margin: const EdgeInsets.only(bottom: 12),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(
+                  color: cs.primaryContainer.withValues(alpha: 0.6),
+                  borderRadius: BorderRadius.circular(12),
                 ),
-                const SizedBox(width: 8),
-                Text(
-                  '-${totalBurned.toStringAsFixed(0)} kcal',
-                  style: TextStyle(fontWeight: FontWeight.w800, color: cs.secondary),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            if (widget.workoutLogs.isEmpty)
-              Text('No workouts logged yet. Choose a split or exercise.', style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant))
-            else
-              ...widget.workoutLogs.map(
-                (l) => ListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(l.workoutName, style: const TextStyle(fontWeight: FontWeight.w600)),
-                  subtitle: Text('${l.durationMins.toStringAsFixed(0)} mins · ${l.met.toStringAsFixed(1)} MET'),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text('-${l.caloriesBurned.toStringAsFixed(0)} kcal', style: TextStyle(fontWeight: FontWeight.w700, color: cs.secondary)),
-                      IconButton(
-                        icon: const Icon(Icons.delete_outline, size: 18),
-                        onPressed: () async {
-                          await widget.api.deleteWorkoutLog(l.id);
-                          widget.onWorkoutChanged();
-                        },
+                child: Row(
+                  children: [
+                    Icon(Icons.auto_awesome, size: 15, color: cs.primary),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        'Viewing workouts for ${widget.selectedDate}',
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
                       ),
-                    ],
+                    ),
+                    if (widget.onBackToToday != null)
+                      TextButton(
+                        style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                        onPressed: widget.onBackToToday,
+                        child: const Text('Today'),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+            MensuraCard(
+              radius: 18,
+              padding: const EdgeInsets.all(16),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Workouts Done (${widget.selectedDate})',
+                          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          '${widget.workoutLogs.length} session(s) · ${totalMins.round()} mins',
+                          style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                        ),
+                      ],
+                    ),
                   ),
+                  const SizedBox(width: 10),
+                  Text(
+                    '-${totalBurned.toStringAsFixed(0)} kcal',
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                      color: cs.primary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            SizedBox(
+              width: double.infinity,
+              child: MensuraPrimaryButton(
+                height: 52,
+                leadingIcon: Icons.add,
+                label: 'Add Workout',
+                onPressed: () => setState(() => _addingMode = true),
+              ),
+            ),
+            const SizedBox(height: 16),
+            if (widget.workoutLogs.isEmpty)
+              MensuraCard(
+                radius: 18,
+                padding: const EdgeInsets.all(22),
+                child: Column(
+                  children: [
+                    Icon(Icons.fitness_center_outlined, size: 30, color: cs.onSurfaceVariant),
+                    const SizedBox(height: 8),
+                    Text(
+                      'No workouts logged yet. Tap Add Workout above to pick a split or search exercises.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant),
+                    ),
+                  ],
+                ),
+              )
+            else
+              MensuraCard(
+                radius: 18,
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                child: Column(
+                  children: [
+                    for (var i = 0; i < widget.workoutLogs.length; i++) ...[
+                      ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(
+                          widget.workoutLogs[i].workoutName,
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                        subtitle: Text(
+                          '${widget.workoutLogs[i].durationMins.toStringAsFixed(0)} mins · ${widget.workoutLogs[i].met.toStringAsFixed(1)} MET',
+                        ),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              '-${widget.workoutLogs[i].caloriesBurned.toStringAsFixed(0)} kcal',
+                              style: TextStyle(fontWeight: FontWeight.w700, color: cs.primary),
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.delete_outline, size: 18),
+                              onPressed: () async {
+                                await widget.api.deleteWorkoutLog(widget.workoutLogs[i].id);
+                                widget.onWorkoutChanged();
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (i < widget.workoutLogs.length - 1) const MensuraDashedDivider(),
+                    ],
+                  ],
                 ),
               ),
           ],
         ),
-      ),
-    );
+      );
+    }
 
-    final todayIso = DateTime.now().toIso8601String().substring(0, 10);
-    final isPastDay = widget.selectedDate != todayIso;
-
-    final leftContent = Column(
-      children: [
-        if (isPastDay) ...[
-          Container(
-            width: double.infinity,
-            margin: const EdgeInsets.only(bottom: 8),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            decoration: BoxDecoration(
-              color: cs.secondaryContainer.withValues(alpha: 0.55),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Row(
-              children: [
-                Icon(Icons.auto_awesome, size: 15, color: cs.secondary),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    'Logging workouts for past date: ${widget.selectedDate}',
-                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-                  ),
-                ),
-                if (widget.onBackToToday != null)
-                  TextButton(
-                    style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
-                    onPressed: widget.onBackToToday,
-                    child: const Text('Today'),
-                  ),
-              ],
-            ),
-          ),
-        ],
-        SizedBox(
-          width: double.infinity,
-          child: SegmentedButton<bool>(
-            segments: const [
-              ButtonSegment(value: true, label: Text('Splits', overflow: TextOverflow.ellipsis), icon: Icon(Icons.view_week_outlined)),
-              ButtonSegment(value: false, label: Text('All Workouts', overflow: TextOverflow.ellipsis), icon: Icon(Icons.fitness_center)),
-            ],
-            selected: {_showSplits},
-            onSelectionChanged: (s) => setState(() => _showSplits = s.first),
-          ),
-        ),
-        const SizedBox(height: 10),
-        Expanded(child: _showSplits ? splitsPane : catalogPane),
-      ],
-    );
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final isWide = constraints.maxWidth >= 800;
-        if (isWide) {
-          return Padding(
-            padding: const EdgeInsets.all(16),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(flex: 3, child: leftContent),
-                const SizedBox(width: 16),
-                Expanded(flex: 2, child: SingleChildScrollView(child: logsPane)),
-              ],
-            ),
-          );
-        }
-
-        return Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      child: Column(
+        children: [
+          Row(
             children: [
-              logsPane,
-              const SizedBox(height: 10),
-              Expanded(child: leftContent),
+              MensuraBackButton(
+                size: 42,
+                onPressed: () => setState(() => _addingMode = false),
+              ),
+              const SizedBox(width: 12),
+              const Expanded(
+                child: Text(
+                  'Add Workout',
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
             ],
           ),
-        );
-      },
+          const SizedBox(height: 12),
+          if (isPastDay) ...[
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              decoration: BoxDecoration(
+                color: cs.primaryContainer.withValues(alpha: 0.6),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.auto_awesome, size: 15, color: cs.primary),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'Logging workouts for past date: ${widget.selectedDate}',
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                  if (widget.onBackToToday != null)
+                    TextButton(
+                      style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                      onPressed: widget.onBackToToday,
+                      child: const Text('Today'),
+                    ),
+                ],
+              ),
+            ),
+          ],
+          SizedBox(
+            width: double.infinity,
+            child: SegmentedButton<bool>(
+              segments: const [
+                ButtonSegment(
+                  value: true,
+                  label: Text('Splits', overflow: TextOverflow.ellipsis),
+                  icon: Icon(Icons.view_week_outlined),
+                ),
+                ButtonSegment(
+                  value: false,
+                  label: Text('All Workouts', overflow: TextOverflow.ellipsis),
+                  icon: Icon(Icons.fitness_center),
+                ),
+              ],
+              selected: {_showSplits},
+              onSelectionChanged: (s) => setState(() => _showSplits = s.first),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Expanded(child: _showSplits ? splitsPane : catalogPane),
+        ],
+      ),
     );
   }
 }

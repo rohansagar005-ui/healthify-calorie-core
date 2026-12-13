@@ -428,6 +428,65 @@ function searchCatalogRows(q, mealType = 'B', category = null, limit = 40, offse
   return rows.map((r) => formatCatalogFood(r, measureMap.get(r.food_id) || []));
 }
 
+function getRecentLoggedFoods(userId, category, limit = 12) {
+  const recentLogs = appDb
+    .prepare(
+      `SELECT food_id, is_custom_food, MAX(id) AS last_id
+       FROM food_logs
+       WHERE user_id = ?
+       GROUP BY food_id, is_custom_food
+       ORDER BY last_id DESC
+       LIMIT ?`
+    )
+    .all(userId, limit * 2);
+
+  if (!recentLogs.length) return [];
+
+  const catalogIds = recentLogs
+    .filter((r) => !r.is_custom_food && Number(r.food_id) > 0)
+    .map((r) => Number(r.food_id));
+  const measureMap = getMeasuresForFoodIds(catalogIds);
+
+  const items = [];
+  for (const row of recentLogs) {
+    if (items.length >= limit) break;
+    const fid = Number(row.food_id);
+    if (row.is_custom_food) {
+      const cf = appDb
+        .prepare('SELECT * FROM custom_foods WHERE id = ? AND user_id = ?')
+        .get(fid, userId);
+      if (cf) {
+        const formatted = formatCustomFood(cf);
+        if (!category || formatted.food_category === category) items.push(formatted);
+      }
+    } else if (fid < 0) {
+      const gf = appDb
+        .prepare('SELECT * FROM global_foods_cache WHERE fdc_id = ?')
+        .get(Math.abs(fid));
+      if (gf) {
+        const formatted = formatGlobalFood(gf);
+        if (!category || formatted.food_category === category) items.push(formatted);
+      }
+    } else {
+      const cat = foodsDb
+        .prepare(
+          `SELECT f._id AS food_id, fn.food_name, fn.food_name AS canonical_food_name,
+                  f.food_category, f.calories, f.protein, f.fats, f.carbs, f.fibre
+           FROM foods f
+           JOIN foodnames_v2 fn ON fn.food_id = f._id
+           WHERE f._id = ?
+           LIMIT 1`
+        )
+        .get(fid);
+      if (cat) {
+        const formatted = formatCatalogFood(cat, measureMap.get(fid) || []);
+        if (!category || formatted.food_category === category) items.push(formatted);
+      }
+    }
+  }
+  return items;
+}
+
 router.get('/search', requireAuth, async (req, res) => {
   const q = String(req.query.q || '').trim();
   const mealType = String(req.query.meal_type || 'B').trim().toUpperCase();
@@ -435,6 +494,8 @@ router.get('/search', requireAuth, async (req, res) => {
   const limit = Math.min(Math.max(Number(req.query.limit || 40), 1), 80);
   const offset = Math.max(Number(req.query.offset || 0), 0);
   const includeGlobal = req.query.include_global === 'true';
+
+  const recentFormatted = !q && offset === 0 ? getRecentLoggedFoods(req.user.id, category, 12) : [];
 
   const customRows = q
     ? appDb
@@ -465,10 +526,19 @@ router.get('/search', requireAuth, async (req, res) => {
     globalFormatted = featuredBrands.map(formatGlobalFood);
   }
 
-  const combined = [...customFormatted, ...catalogFormatted, ...globalFormatted];
+  const seen = new Set();
+  const combined = [];
+  for (const item of [...recentFormatted, ...customFormatted, ...catalogFormatted, ...globalFormatted]) {
+    const key = `${item.is_custom_food ? 'c' : 'f'}:${item.food_id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    combined.push(item);
+  }
+
   return res.json({
     query: q,
     meal_type: mealType,
+    recent_count: recentFormatted.length,
     count: combined.length,
     items: combined,
   });

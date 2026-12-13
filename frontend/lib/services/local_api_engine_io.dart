@@ -909,7 +909,7 @@ class LocalApiEngine {
       return _logSplit(user, key, reqBody);
     }
     if (method == 'GET' && path == '/api/v1/workouts/search') {
-      return _searchWorkouts(q['q'] ?? '', q['category'], int.tryParse(q['limit'] ?? '30') ?? 30);
+      return _searchWorkouts(userId, q['q'] ?? '', q['category'], int.tryParse(q['limit'] ?? '30') ?? 30);
     }
     if (method == 'GET' && path == '/api/v1/workouts/logs') {
       final date = (q['date'] ?? _todayIso()).substring(0, 10);
@@ -1351,6 +1351,52 @@ class LocalApiEngine {
     return sliced.map((r) => _formatCatalogFood(r, mMap[_num(r['food_id']).toInt()] ?? [])).toList();
   }
 
+  Future<List<Map<String, dynamic>>> _getRecentLoggedFoods(int userId, String? category) async {
+    final recentLogs = await _appDb!.rawQuery(
+      '''SELECT food_id, is_custom_food, MAX(id) AS last_id
+         FROM food_logs
+         WHERE user_id = ?
+         GROUP BY food_id, is_custom_food
+         ORDER BY last_id DESC
+         LIMIT 20''',
+      [userId],
+    );
+    if (recentLogs.isEmpty) return [];
+    final catIds = recentLogs
+        .where((r) => _num(r['is_custom_food']).toInt() == 0 && _num(r['food_id']).toInt() > 0)
+        .map((r) => _num(r['food_id']).toInt())
+        .toList();
+    final mMap = await _measuresForFoodIds(catIds);
+    final items = <Map<String, dynamic>>[];
+    for (final row in recentLogs) {
+      if (items.length >= 12) break;
+      final fid = _num(row['food_id']).toInt();
+      final isCustom = _num(row['is_custom_food']).toInt() == 1;
+      if (isCustom) {
+        final cf = await _appDb!.query('custom_foods', where: 'id = ? AND user_id = ?', whereArgs: [fid, userId], limit: 1);
+        if (cf.isNotEmpty) {
+          final fmt = _formatCustomFood(cf.first);
+          if (category == null || category.isEmpty || fmt['food_category'] == category) items.add(fmt);
+        }
+      } else if (fid > 0) {
+        final cat = await _foodsDb!.rawQuery(
+          '''SELECT fn._id AS name_id, fn.food_id, fn.food_name, fn.canonical_food_name,
+                    f.food_category, f.food_rank, f.calories, f.protein, f.fats, f.carbs, f.fibre
+             FROM foods f
+             JOIN foodnames_v2 fn ON fn.food_id = f._id
+             WHERE f._id = ?
+             LIMIT 1''',
+          [fid],
+        );
+        if (cat.isNotEmpty) {
+          final fmt = _formatCatalogFood(cat.first, mMap[fid] ?? []);
+          if (category == null || category.isEmpty || fmt['food_category'] == category) items.add(fmt);
+        }
+      }
+    }
+    return items;
+  }
+
   Future<Map<String, dynamic>> _searchFoods({
     required int userId,
     required String query,
@@ -1360,6 +1406,10 @@ class LocalApiEngine {
     required int offset,
   }) async {
     final trimmed = query.trim();
+    final recentFmt = (trimmed.isEmpty && offset == 0)
+        ? await _getRecentLoggedFoods(userId, category)
+        : <Map<String, dynamic>>[];
+
     final customRows = offset == 0
         ? (trimmed.isNotEmpty
             ? await _appDb!.rawQuery(
@@ -1371,11 +1421,20 @@ class LocalApiEngine {
 
     final customFmt = customRows.map(_formatCustomFood).toList();
     final catFmt = await _searchCatalogRows(trimmed, mealType, category, limit.clamp(1, 60), math.max(0, offset));
+
+    final seen = <String>{};
+    final combined = <Map<String, dynamic>>[];
+    for (final item in [...recentFmt, ...customFmt, ...catFmt]) {
+      final key = '${item['is_custom_food'] == true ? 'c' : 'f'}:${item['food_id']}';
+      if (seen.add(key)) combined.add(item);
+    }
+
     return {
       'query': trimmed,
       'meal_type': mealType,
-      'count': customFmt.length + catFmt.length,
-      'items': [...customFmt, ...catFmt],
+      'recent_count': recentFmt.length,
+      'count': combined.length,
+      'items': combined,
     };
   }
 
@@ -1863,8 +1922,43 @@ class LocalApiEngine {
     return {'ok': true, 'split': split.key};
   }
 
-  Future<Map<String, dynamic>> _searchWorkouts(String q, String? category, int limit) async {
+  Future<Map<String, dynamic>> _searchWorkouts(int userId, String q, String? category, int limit) async {
     final trimmed = q.trim();
+    final recentItems = <Map<String, dynamic>>[];
+    if (trimmed.isEmpty) {
+      final recentLogs = await _appDb!.rawQuery(
+        '''SELECT workout_id, MAX(id) AS last_id
+           FROM workout_logs
+           WHERE user_id = ?
+           GROUP BY workout_id
+           ORDER BY last_id DESC
+           LIMIT 10''',
+        [userId],
+      );
+      if (recentLogs.isNotEmpty) {
+        final ids = recentLogs.map((r) => _num(r['workout_id']).toInt()).toList();
+        final placeholders = ids.map((_) => '?').join(',');
+        final rows = await _foodsDb!.rawQuery(
+          '''SELECT id, name, level, category, met, activity_code, description, activity_group,
+                    distance_flag, reps_flag, time_per_rep, linear_coeff, constant, square_coeff, cubic_coeff
+             FROM workout_workoutdb
+             WHERE id IN ($placeholders)''',
+          ids,
+        );
+        final byId = {for (final r in rows) _num(r['id']).toInt(): r};
+        for (final id in ids) {
+          final r = byId[id];
+          if (r == null) continue;
+          if (category != null &&
+              category.trim().isNotEmpty &&
+              r['category'].toString().toLowerCase() != category.trim().toLowerCase()) {
+            continue;
+          }
+          recentItems.add(r);
+        }
+      }
+    }
+
     final where = <String>['1=1'];
     final args = <dynamic>[];
     if (trimmed.isNotEmpty) {
@@ -1881,7 +1975,7 @@ class LocalApiEngine {
     if (trimmed.isNotEmpty) args.addAll([trimmed, '$trimmed%']);
     args.add(limit.clamp(1, 60));
 
-    final items = await _foodsDb!.rawQuery(
+    final catalogItems = await _foodsDb!.rawQuery(
       '''SELECT id, name, level, category, met, activity_code, description, activity_group,
                 distance_flag, reps_flag, time_per_rep, linear_coeff, constant, square_coeff, cubic_coeff
          FROM workout_workoutdb
@@ -1889,7 +1983,14 @@ class LocalApiEngine {
          ORDER BY $order LIMIT ?''',
       args,
     );
-    return {'query': trimmed, 'count': items.length, 'items': items};
+
+    final seen = <int>{};
+    final items = <Map<String, dynamic>>[];
+    for (final item in [...recentItems, ...catalogItems]) {
+      final id = _num(item['id']).toInt();
+      if (seen.add(id)) items.add(item);
+    }
+    return {'query': trimmed, 'recent_count': recentItems.length, 'count': items.length, 'items': items};
   }
 
   Future<Map<String, dynamic>> _logWorkout(Map<String, dynamic> user, Map<String, dynamic> b) async {

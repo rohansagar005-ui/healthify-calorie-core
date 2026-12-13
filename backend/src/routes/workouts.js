@@ -451,6 +451,40 @@ router.get('/search', requireAuth, (req, res) => {
   const limit = Math.min(Math.max(Number(req.query.limit || 30), 1), 60);
   const offset = Math.max(Number(req.query.offset || 0), 0);
 
+  let recentItems = [];
+  if (!q && offset === 0) {
+    const recentIds = appDb
+      .prepare(
+        `SELECT workout_id, MAX(id) AS last_id
+         FROM workout_logs
+         WHERE user_id = ?
+         GROUP BY workout_id
+         ORDER BY last_id DESC
+         LIMIT 10`
+      )
+      .all(req.user.id)
+      .map((r) => Number(r.workout_id));
+    if (recentIds.length) {
+      const placeholders = recentIds.map(() => '?').join(',');
+      const rows = foodsDb
+        .prepare(
+          `SELECT id, name, level, category, met, activity_code, description, activity_group,
+                  distance_flag, reps_flag, time_per_rep, linear_coeff, constant, square_coeff, cubic_coeff
+           FROM workout_workoutdb
+           WHERE id IN (${placeholders})`
+        )
+        .all(...recentIds);
+      const byId = new Map(rows.map((r) => [Number(r.id), r]));
+      recentItems = recentIds
+        .map((id) => byId.get(id))
+        .filter((r) => r && (!category || String(r.category || '').toLowerCase() === category.toLowerCase()))
+        .map((item) => {
+          const visual = resolveWorkoutVisual(item);
+          return { ...item, image_url: visual.image_url, steps: visual.steps };
+        });
+    }
+  }
+
   let where = '1=1';
   const params = [];
   if (q) {
@@ -467,7 +501,7 @@ router.get('/search', requireAuth, (req, res) => {
     : `CASE WHEN id <= 60 THEN 0 ELSE 1 END ASC, met DESC`;
   const orderParams = q ? [q, `${q}%`] : [];
 
-  const items = foodsDb
+  const catalogItems = foodsDb
     .prepare(
       `SELECT id, name, level, category, met, activity_code, description, activity_group,
               distance_flag, reps_flag, time_per_rep, linear_coeff, constant, square_coeff, cubic_coeff
@@ -486,7 +520,15 @@ router.get('/search', requireAuth, (req, res) => {
       };
     });
 
-  return res.json({ query: q, count: items.length, items });
+  const seen = new Set();
+  const items = [];
+  for (const item of [...recentItems, ...catalogItems]) {
+    if (seen.has(item.id)) continue;
+    seen.add(item.id);
+    items.push(item);
+  }
+
+  return res.json({ query: q, recent_count: recentItems.length, count: items.length, items });
 });
 
 router.post('/calculate', requireAuth, (req, res) => {
