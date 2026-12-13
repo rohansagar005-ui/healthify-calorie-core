@@ -343,7 +343,8 @@ void main() {
     expect(find.text('VitalArc'), findsOneWidget);
     expect(find.text('Home'), findsOneWidget);
     expect(find.text('Workouts'), findsOneWidget);
-    expect(find.text('Scan Your Meal'), findsOneWidget);
+    expect(find.byTooltip('Scan Your Meal'), findsOneWidget);
+    expect(find.text('Scan Your Meal'), findsNothing);
     expect(find.text('Trackers'), findsOneWidget);
     expect(find.text('Profile'), findsOneWidget);
     expect(find.byTooltip('Change Date'), findsOneWidget);
@@ -358,8 +359,8 @@ void main() {
     );
     expect(find.text('Daily Micronutrients'), findsOneWidget);
 
-    // Switch to Foods & Scan via center Scan Your Meal -> verify recent header, unwrapped food name, and Snap Photo
-    await tester.tap(find.text('Scan Your Meal'));
+    // Switch to Foods & Scan via center circular button -> verify recent header, unwrapped food name, and Snap Photo
+    await tester.tap(find.byTooltip('Scan Your Meal'));
     await tester.pumpAndSettle();
     expect(find.text('Recent & Suggested Foods'), findsOneWidget);
     final longFoodFinder = find.text('Home Made High Protein Paneer Tikka Masala With Jeera Brown Rice');
@@ -407,7 +408,7 @@ void main() {
     tester.view.physicalSize = const Size(1280, 800);
     await tester.pumpAndSettle();
     expect(find.byType(NavigationRail), findsOneWidget);
-    expect(find.text('Scan Your Meal'), findsNothing);
+    expect(find.byTooltip('Scan Your Meal'), findsNothing);
   });
 
   testWidgets('OnboardingScreen asks new user for goal, height, weight and goal weight', (tester) async {

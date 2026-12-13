@@ -552,7 +552,7 @@ class _MensuraBottomAppBar extends StatelessWidget {
                 icon: Icons.fitness_center_outlined,
                 selectedIcon: Icons.fitness_center,
               ),
-              const SizedBox(width: 124),
+              const SizedBox(width: 76),
               navItem(
                 tabIdx: 3,
                 label: 'Trackers',
@@ -570,12 +570,50 @@ class _MensuraBottomAppBar extends StatelessWidget {
         ),
         Positioned(
           top: -18,
-          child: MensuraPrimaryButton(
-            height: 46,
-            pill: true,
-            leadingIcon: Icons.qr_code_scanner,
-            label: 'Scan Your Meal',
-            onPressed: () => onSelectTab(2),
+          child: Tooltip(
+            message: 'Scan Your Meal',
+            child: Material(
+              color: Colors.transparent,
+              shape: const CircleBorder(),
+              child: InkWell(
+                onTap: () => onSelectTab(2),
+                customBorder: const CircleBorder(),
+                child: Ink(
+                  width: 56,
+                  height: 56,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: isDark
+                        ? const LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [Color(0xFFF3F3F3), Color(0xFFDADADA)],
+                          )
+                        : MensuraTokens.darkButtonGradient,
+                    border: Border.all(
+                      color: isDark
+                          ? const Color(0xFFE0E0E0)
+                          : MensuraTokens.pillBorder,
+                      width: 1.5,
+                    ),
+                    boxShadow: isDark
+                        ? null
+                        : const [
+                            BoxShadow(
+                              color: Color(0x2E000000),
+                              blurRadius: 14,
+                              offset: Offset(0, 6),
+                            ),
+                          ],
+                  ),
+                  child: Icon(
+                    Icons.qr_code_scanner,
+                    size: 24,
+                    color: isDark ? MensuraTokens.inkDarker : Colors.white,
+                  ),
+                ),
+              ),
+            ),
           ),
         ),
       ],
