@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:healthify_calorie_app/main.dart';
 import 'package:healthify_calorie_app/models/models.dart';
 import 'package:healthify_calorie_app/screens/calculator_tab.dart';
+import 'package:healthify_calorie_app/screens/diary_tab.dart';
 import 'package:healthify_calorie_app/screens/home_screen.dart';
 import 'package:healthify_calorie_app/screens/onboarding_screen.dart';
 import 'package:healthify_calorie_app/screens/profile_tab.dart';
@@ -376,7 +377,11 @@ void main() {
     expect(find.text('Morning Snack'), findsOneWidget);
     expect(find.text('Lunch'), findsOneWidget);
     expect(find.text('Evening Snack'), findsOneWidget);
+    await tester.drag(find.text('Lunch'), const Offset(0, -260));
+    await tester.pumpAndSettle();
     expect(find.text('Dinner'), findsOneWidget);
+    await tester.drag(find.text('Lunch'), const Offset(0, 260));
+    await tester.pumpAndSettle();
 
     await tester.tap(find.text('Breakfast'));
     await tester.pumpAndSettle();
@@ -1329,5 +1334,61 @@ void main() {
     await tester.tap(find.text('3d'));
     await tester.pump();
     expect(find.text('3-Day Streak Active!'), findsOneWidget);
+  });
+
+  testWidgets('DiaryTab shows separate workout, walking, food eaten, and remaining food budget on Home', (tester) async {
+    const summary = DailySummary(
+      date: '2026-12-18',
+      budgetCalories: 2000,
+      budgetProteinG: 120,
+      budgetCarbsG: 220,
+      budgetFatsG: 65,
+      budgetFibreG: 30,
+      consumedCalories: 1200,
+      consumedProtein: 75,
+      consumedFats: 35,
+      consumedCarbs: 140,
+      consumedFibre: 18,
+      workoutBurnedCalories: 320,
+      stepsBurnedCalories: 140,
+      totalBurnedCalories: 460,
+      netCalories: 740,
+      remainingCalories: 1260,
+      pfcf: PfcfRatio(proteinPct: 25, carbsPct: 50, fatsPct: 25, fibrePct: 10),
+      meals: [],
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeController().buildTheme(Brightness.light),
+        home: Scaffold(
+          body: DiaryTab(
+            userName: 'Rohan',
+            summary: summary,
+            workouts: const [],
+            loading: false,
+            selectedDate: '2026-12-18',
+            onRefresh: () {},
+            onOpenWorkouts: () {},
+            onUpdateQuantity: (_, _) async {},
+            onDeleteEntry: (_) async {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Food Eaten'), findsOneWidget);
+    expect(find.text('Base Budget'), findsOneWidget);
+    expect(find.text('2000 kcal'), findsOneWidget);
+    expect(find.text('+ Workout Burn'), findsOneWidget);
+    expect(find.text('+320 kcal'), findsOneWidget);
+    expect(find.text('+ Walking Burn'), findsOneWidget);
+    expect(find.text('+140 kcal'), findsOneWidget);
+    expect(find.text('- Food Eaten'), findsOneWidget);
+    expect(find.text('-1200 kcal'), findsOneWidget);
+    expect(find.text('Can Spend on Food'), findsOneWidget);
+    expect(find.text('1260 / 2460 kcal'), findsOneWidget);
+    expect(find.text('1260 kcal left'), findsOneWidget);
   });
 }

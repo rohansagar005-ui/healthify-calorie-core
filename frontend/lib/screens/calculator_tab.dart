@@ -722,6 +722,7 @@ class _CalculatorTabState extends State<CalculatorTab> {
     };
     final eatenCal = data?.consumedCalories ?? 0;
     final budgetCal = data?.budgetCalories ?? 0;
+    final totalAllowance = budgetCal + (data?.totalBurnedCalories ?? 0);
 
     return RefreshIndicator(
       onRefresh: () async {
@@ -780,7 +781,7 @@ class _CalculatorTabState extends State<CalculatorTab> {
                       Text(
                         data == null
                             ? (widget.loadingSummary ? 'Loading meals...' : 'Tap any meal below to log food')
-                            : 'P ${data.consumedProtein.round()}g · C ${data.consumedCarbs.round()}g · F ${data.consumedFats.round()}g',
+                            : '${data.remainingCalories >= 0 ? '${data.remainingCalories.round()} kcal left for food' : '${data.remainingCalories.abs().round()} kcal over budget'} · P ${data.consumedProtein.round()}g · C ${data.consumedCarbs.round()}g · F ${data.consumedFats.round()}g',
                         style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
                       ),
                     ],
@@ -789,7 +790,7 @@ class _CalculatorTabState extends State<CalculatorTab> {
                 const SizedBox(width: 10),
                 Text(
                   budgetCal > 0
-                      ? '${eatenCal.round()} / $budgetCal kcal'
+                      ? '${eatenCal.round()} / ${totalAllowance.round()} kcal'
                       : '${eatenCal.round()} kcal',
                   style: TextStyle(
                     fontSize: 15,

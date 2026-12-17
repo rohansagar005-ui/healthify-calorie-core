@@ -119,8 +119,10 @@ class DiaryTab extends StatelessWidget {
         builder: (context, constraints) {
           final isWide = constraints.maxWidth >= 840;
 
-          final calRatio = data.budgetCalories > 0
-              ? (data.netCalories / data.budgetCalories).clamp(0.0, 1.0)
+          final effectiveFoodAllowance =
+              data.budgetCalories + data.totalBurnedCalories;
+          final calRatio = effectiveFoodAllowance > 0
+              ? (data.consumedCalories / effectiveFoodAllowance).clamp(0.0, 1.0)
               : 0.0;
           final proRatio = data.budgetProteinG > 0
               ? (data.consumedProtein / data.budgetProteinG).clamp(0.0, 1.0)
@@ -131,6 +133,38 @@ class DiaryTab extends StatelessWidget {
           final fatRatio = data.budgetFatsG > 0
               ? (data.consumedFats / data.budgetFatsG).clamp(0.0, 1.0)
               : 0.0;
+
+          Widget calorieLine(
+            String label,
+            String value, {
+            Color? valueColor,
+            bool bold = false,
+          }) {
+            return Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: bold ? 12.5 : 11.5,
+                      fontWeight: bold ? FontWeight.w700 : FontWeight.w500,
+                      color: bold ? cs.onSurface : cs.onSurfaceVariant,
+                    ),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  value,
+                  style: TextStyle(
+                    fontSize: bold ? 13 : 11.5,
+                    fontWeight: bold ? FontWeight.w800 : FontWeight.w600,
+                    color: valueColor ?? cs.onSurface,
+                  ),
+                ),
+              ],
+            );
+          }
 
           final heroCard = MensuraCard(
             radius: 18,
@@ -187,8 +221,8 @@ class DiaryTab extends StatelessWidget {
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       MensuraProgressRing(
-                        label: 'Calories',
-                        centerText: '${data.netCalories.round()}',
+                        label: 'Food Eaten',
+                        centerText: '${data.consumedCalories.round()}',
                         progress: calRatio,
                         activeColor: cs.primary,
                       ),
@@ -213,7 +247,76 @@ class DiaryTab extends StatelessWidget {
                     ],
                   ),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 14),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                    decoration: BoxDecoration(
+                      color: isDark
+                          ? MensuraTokens.surfaceMutedDark
+                          : MensuraTokens.surfaceMutedLight,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: isDark
+                            ? MensuraTokens.borderDark
+                            : MensuraTokens.borderLight,
+                      ),
+                    ),
+                    child: Column(
+                      children: [
+                        calorieLine(
+                          'Base Budget',
+                          '${data.budgetCalories} kcal',
+                        ),
+                        const SizedBox(height: 4),
+                        calorieLine(
+                          '+ Workout Burn',
+                          '+${data.workoutBurnedCalories.round()} kcal',
+                          valueColor: isDark
+                              ? const Color(0xFF34D399)
+                              : const Color(0xFF047857),
+                        ),
+                        const SizedBox(height: 4),
+                        calorieLine(
+                          '+ Walking Burn',
+                          '+${data.stepsBurnedCalories.round()} kcal',
+                          valueColor: isDark
+                              ? const Color(0xFF60A5FA)
+                              : const Color(0xFF1D4ED8),
+                        ),
+                        const SizedBox(height: 4),
+                        calorieLine(
+                          '- Food Eaten',
+                          '-${data.consumedCalories.round()} kcal',
+                          valueColor: isDark
+                              ? const Color(0xFFFBBF24)
+                              : const Color(0xFFB45309),
+                        ),
+                        const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 7),
+                          child: MensuraDashedDivider(),
+                        ),
+                        calorieLine(
+                          data.remainingCalories >= 0
+                              ? 'Can Spend on Food'
+                              : 'Over Food Budget',
+                          data.remainingCalories >= 0
+                              ? '${data.remainingCalories.round()} / ${effectiveFoodAllowance.round()} kcal'
+                              : '${data.remainingCalories.abs().round()} kcal over',
+                          valueColor: data.remainingCalories >= 0
+                              ? cs.primary
+                              : cs.error,
+                          bold: true,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
                 const Padding(
                   padding: EdgeInsets.symmetric(horizontal: 16),
                   child: MensuraDashedDivider(),
@@ -250,16 +353,7 @@ class DiaryTab extends StatelessWidget {
                         target: data.budgetFibreG,
                         color: const Color(0xFF7B61FF),
                       ),
-                      const SizedBox(height: 12),
-                      Text(
-                        'Eaten ${data.consumedCalories.round()} - Burned ${data.totalBurnedCalories.round()} = Net ${data.netCalories.round()} / ${data.budgetCalories} kcal',
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w500,
-                          color: cs.onSurfaceVariant,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
+                      const SizedBox(height: 10),
                       PfcfBadgesRow(pfcf: data.pfcf),
                     ],
                   ),
@@ -471,7 +565,7 @@ class DiaryTab extends StatelessWidget {
                               ),
                             ),
                             Text(
-                              '-${data.totalBurnedCalories.toStringAsFixed(0)} kcal burned (Workouts ${data.workoutBurnedCalories.toStringAsFixed(0)} + Steps ${data.stepsBurnedCalories.toStringAsFixed(0)})',
+                              '-${data.totalBurnedCalories.toStringAsFixed(0)} kcal burned (Workouts ${data.workoutBurnedCalories.toStringAsFixed(0)} + Walking ${data.stepsBurnedCalories.toStringAsFixed(0)})',
                               style: TextStyle(
                                 fontSize: 11.5,
                                 color: cs.onSurfaceVariant,
