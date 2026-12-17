@@ -5,6 +5,7 @@
     secret: '',
     tab: 'overview',
     overview: null,
+    legacyMode: false,
     users: [],
     foodsSource: 'base',
     foodsOffset: 0,
@@ -47,11 +48,38 @@
     };
     const res = await fetch(`${state.apiUrl}${path}`, { ...options, headers });
     const text = await res.text();
-    const data = text ? JSON.parse(text) : {};
+    let data = null;
+    try {
+      data = text ? JSON.parse(text) : {};
+    } catch (_) {
+      data = null;
+    }
     if (!res.ok) {
-      throw new Error(data.error || `HTTP ${res.status}`);
+      const errMsg =
+        (data && data.error) ||
+        (data === null && text
+          ? `Server returned HTTP ${res.status} (${
+              res.status === 404 ? 'Endpoint not found on this backend deployment' : 'HTML/non-JSON response'
+            })`
+          : `HTTP ${res.status}`);
+      const err = new Error(errMsg);
+      err.status = res.status;
+      throw err;
+    }
+    if (data === null) {
+      throw new Error(`Unexpected non-JSON response (HTTP ${res.status}) from ${path}`);
     }
     return data;
+  }
+
+  async function fetchHealthSafe() {
+    try {
+      const res = await fetch(`${state.apiUrl}/health`);
+      const text = await res.text();
+      return text ? JSON.parse(text) : {};
+    } catch (_) {
+      return {};
+    }
   }
 
   function saveSession(remember) {
@@ -71,14 +99,75 @@
     state.secret = '';
   }
 
+  async function loadLegacyOverview() {
+    const [usersData, reqData, healthData] = await Promise.all([
+      api('/api/v1/auth/admin/users'),
+      api('/api/v1/auth/admin/food-requests'),
+      fetchHealthSafe(),
+    ]);
+    const users = usersData.users || [];
+    const requests = reqData.requests || [];
+    const hc = healthData?.firestore?.hydrated_counts || {};
+    state.users = users;
+    state.requests = requests;
+
+    const sumStat = (key) => users.reduce((acc, u) => acc + Number(u.stats?.[key] || 0), 0);
+
+    return {
+      legacy: true,
+      storage: usersData.storage || {},
+      counts: {
+        users: users.length,
+        onboarded_users: users.filter((u) => u.onboarding_completed).length,
+        food_logs: hc.food_logs ?? sumStat('food_logs_count'),
+        workout_logs: hc.workout_logs ?? sumStat('workout_logs_count'),
+        water_logs: hc.water_logs ?? 0,
+        weight_logs: hc.weight_logs ?? 0,
+        steps_logs: hc.steps_logs ?? 0,
+        sleep_logs: hc.sleep_logs ?? 0,
+        custom_foods: hc.custom_foods ?? 0,
+        global_cached_foods: hc.global_foods_cache ?? 0,
+        saved_meals: hc.my_meals ?? 0,
+        fasting_sessions: hc.fasting_sessions ?? 0,
+        progress_photos: hc.progress_photos ?? sumStat('progress_photos_count'),
+        food_requests_total: requests.length,
+        food_requests_pending: requests.filter((r) => !r.status || r.status === 'pending').length,
+        base_foods: 0,
+        base_workouts: 0,
+      },
+      recent: {
+        users: [...users].sort((a, b) => b.id - a.id).slice(0, 10),
+        food_requests: requests.slice(0, 12),
+        food_logs: [],
+        workout_logs: [],
+      },
+    };
+  }
+
   async function connectAndLoad() {
-    const data = await api('/api/v1/auth/admin/overview');
+    let data;
+    try {
+      data = await api('/api/v1/auth/admin/overview');
+      state.legacyMode = false;
+    } catch (err) {
+      if (err.status === 404) {
+        data = await loadLegacyOverview();
+        state.legacyMode = true;
+      } else {
+        throw err;
+      }
+    }
     state.overview = data;
     $('login-view').classList.add('hidden');
     $('app-view').classList.remove('hidden');
     $('sidebar-api').textContent = state.apiUrl;
     renderOverview();
     updateNavCounts();
+    if (state.legacyMode && state.tab === 'overview') {
+      showBanner(
+        'Compatibility mode active: Render is running an earlier backend build. Users, User Inspector, Progress Photos, Food Requests & Firestore Sync work live. Redeploy backend (commit 901465b+) on Render for Foods DB, Workouts Catalog, Activity Feed, Delete User & Approve/Dismiss buttons.'
+      );
+    }
   }
 
   function updateNavCounts() {
@@ -147,29 +236,35 @@
       }))
     );
 
-    $('overview-food-logs').innerHTML = renderTable(
-      ['Date', 'User', 'Food', 'Calories'],
-      (o.recent.food_logs || []).map((f) => ({
-        cells: [
-          esc(f.diary_date),
-          esc(f.user_name || `#${f.user_id}`),
-          `${esc(f.food_name)} <span style="color:var(--muted)">(${esc(f.quantity)} ${esc(f.measure_name)})</span>`,
-          `${Math.round(f.calories || 0)} kcal`,
-        ],
-      }))
-    );
+    $('overview-food-logs').innerHTML =
+      state.legacyMode && !(o.recent.food_logs || []).length
+        ? '<div style="padding:14px;color:var(--muted);font-size:13px">Global activity feed requires backend redeploy (commit 901465b+). Click any user row to inspect their recent food logs.</div>'
+        : renderTable(
+            ['Date', 'User', 'Food', 'Calories'],
+            (o.recent.food_logs || []).map((f) => ({
+              cells: [
+                esc(f.diary_date),
+                esc(f.user_name || `#${f.user_id}`),
+                `${esc(f.food_name)} <span style="color:var(--muted)">(${esc(f.quantity)} ${esc(f.measure_name)})</span>`,
+                `${Math.round(f.calories || 0)} kcal`,
+              ],
+            }))
+          );
 
-    $('overview-workout-logs').innerHTML = renderTable(
-      ['Date', 'User', 'Workout', 'Burned'],
-      (o.recent.workout_logs || []).map((w) => ({
-        cells: [
-          esc(w.diary_date),
-          esc(w.user_name || `#${w.user_id}`),
-          `${esc(w.workout_name)} <span style="color:var(--muted)">(${Math.round(w.duration_mins || 0)}m)</span>`,
-          `-${Math.round(w.calories_burned || 0)} kcal`,
-        ],
-      }))
-    );
+    $('overview-workout-logs').innerHTML =
+      state.legacyMode && !(o.recent.workout_logs || []).length
+        ? '<div style="padding:14px;color:var(--muted);font-size:13px">Global workout feed requires backend redeploy (commit 901465b+). Click any user row to inspect their workout logs.</div>'
+        : renderTable(
+            ['Date', 'User', 'Workout', 'Burned'],
+            (o.recent.workout_logs || []).map((w) => ({
+              cells: [
+                esc(w.diary_date),
+                esc(w.user_name || `#${w.user_id}`),
+                `${esc(w.workout_name)} <span style="color:var(--muted)">(${Math.round(w.duration_mins || 0)}m)</span>`,
+                `-${Math.round(w.calories_burned || 0)} kcal`,
+              ],
+            }))
+          );
   }
 
   function statusBadge(s) {
@@ -299,12 +394,32 @@
     }
   }
 
+  function renderRedeployNotice(targetId, featureName) {
+    $(targetId).innerHTML = `
+      <div class="alert alert-info" style="margin:0">
+        <strong>Backend update needed for ${esc(featureName)}:</strong>
+        Redeploy backend on Render (commit <code>901465b+</code>) to enable ${esc(featureName)} explorer.
+      </div>`;
+  }
+
   async function loadFoods() {
     const q = encodeURIComponent($('food-search').value.trim());
     const cat = encodeURIComponent($('food-cat').value);
-    const data = await api(
-      `/api/v1/auth/admin/foods?source=${state.foodsSource}&q=${q}&category=${cat}&limit=${state.foodsLimit}&offset=${state.foodsOffset}`
-    );
+    let data;
+    try {
+      data = await api(
+        `/api/v1/auth/admin/foods?source=${state.foodsSource}&q=${q}&category=${cat}&limit=${state.foodsLimit}&offset=${state.foodsOffset}`
+      );
+    } catch (err) {
+      if (err.status === 404) {
+        renderRedeployNotice('foods-table', 'Foods Database');
+        $('foods-page-info').textContent = 'Unavailable until Render redeploys commit 901465b+';
+        $('foods-prev').disabled = true;
+        $('foods-next').disabled = true;
+        return;
+      }
+      throw err;
+    }
     state.foodsTotal = data.total || 0;
     const sum = data.summary || {};
     $('src-base-cnt').textContent = Number(sum.base_count || 0).toLocaleString();
@@ -373,9 +488,21 @@
   async function loadWorkouts() {
     const q = encodeURIComponent($('workout-search').value.trim());
     const cat = encodeURIComponent($('workout-cat').value);
-    const data = await api(
-      `/api/v1/auth/admin/workouts?q=${q}&category=${cat}&limit=${state.workoutsLimit}&offset=${state.workoutsOffset}`
-    );
+    let data;
+    try {
+      data = await api(
+        `/api/v1/auth/admin/workouts?q=${q}&category=${cat}&limit=${state.workoutsLimit}&offset=${state.workoutsOffset}`
+      );
+    } catch (err) {
+      if (err.status === 404) {
+        renderRedeployNotice('workouts-table', 'Workouts Catalog');
+        $('workouts-page-info').textContent = 'Unavailable until Render redeploys commit 901465b+';
+        $('workouts-prev').disabled = true;
+        $('workouts-next').disabled = true;
+        return;
+      }
+      throw err;
+    }
     state.workoutsTotal = data.total || 0;
     $('workouts-table').innerHTML = renderTable(
       ['ID', 'Exercise', 'Category', 'Group', 'Level', 'MET'],
@@ -398,7 +525,19 @@
   }
 
   async function loadActivity(includeImages = false) {
-    const data = await api(`/api/v1/auth/admin/activity?limit=35${includeImages ? '&include_images=true' : ''}`);
+    let data;
+    try {
+      data = await api(`/api/v1/auth/admin/activity?limit=35${includeImages ? '&include_images=true' : ''}`);
+    } catch (err) {
+      if (err.status === 404) {
+        renderRedeployNotice('activity-photos', 'Activity & Photos Feed');
+        ['activity-meals', 'activity-fasting', 'activity-foods', 'activity-workouts'].forEach((id) => {
+          $(id).innerHTML = '<div style="padding:12px;color:var(--muted);font-size:13px">Requires backend redeploy (commit 901465b+). Click any user in Users tab to view their individual logs and photos.</div>';
+        });
+        return;
+      }
+      throw err;
+    }
     state.activity = data;
 
     const photos = data.progress_photos || [];
@@ -462,9 +601,8 @@
   }
 
   async function loadSystem() {
-    const res = await fetch(`${state.apiUrl}/health`);
-    const health = await res.json();
-    $('system-json').textContent = JSON.stringify({ health, admin_storage: state.overview?.storage }, null, 2);
+    const health = await fetchHealthSafe();
+    $('system-json').textContent = JSON.stringify({ health, admin_storage: state.overview?.storage, legacy_mode: state.legacyMode }, null, 2);
     $('legal-links').innerHTML = `
       <div><strong>Privacy Policy URL:</strong> <a href="${esc(state.apiUrl)}/privacy" target="_blank" rel="noopener">${esc(state.apiUrl)}/privacy</a></div>
       <div><strong>Account Deletion URL:</strong> <a href="${esc(state.apiUrl)}/account-deletion" target="_blank" rel="noopener">${esc(state.apiUrl)}/account-deletion</a></div>
