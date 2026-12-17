@@ -849,6 +849,11 @@ class LocalApiEngine {
     if (method == 'PUT' && path == '/api/v1/auth/profile') {
       return _updateProfile(user, reqBody);
     }
+    if (method == 'DELETE' && path == '/api/v1/auth/account') {
+      await _appDb!.delete('users', where: 'id = ?', whereArgs: [userId]);
+      await _seedDemoAccountIfEmpty(_appDb!);
+      return {'ok': true, 'deleted_user_id': userId};
+    }
 
     // Foods
     if (method == 'GET' && path == '/api/v1/foods/search') {
@@ -1479,7 +1484,7 @@ class LocalApiEngine {
       detectedLabel = tokens.join(' ');
       terms = [detectedLabel, ...tokens];
       confidence = 0.78;
-      notes = 'Matched locally against HealthifyMe 16,810-food database';
+      notes = 'Matched locally against Health Fuel 16,810-food database';
     } else {
       mode = 'needs_hint';
       detectedLabel = 'Type dish name or paste free Gemini key for photo AI';
@@ -2300,7 +2305,7 @@ class LocalApiEngine {
     try {
       final resp = await http.get(
         Uri.parse('https://world.openfoodfacts.org/api/v2/product/${Uri.encodeComponent(code)}.json'),
-        headers: {'User-Agent': 'HealthifyCalorieCore/1.0'},
+        headers: {'User-Agent': 'HealthFuel/1.0'},
       );
       if (resp.statusCode != 200) throw LocalApiException(404, 'Barcode $code not found');
       final decoded = jsonDecode(resp.body) as Map<String, dynamic>;

@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import '../models/models.dart';
 import '../services/api_client.dart';
@@ -28,8 +30,10 @@ class _AuthScreenState extends State<AuthScreen>
   final _passwordCtrl = TextEditingController();
 
   bool _loading = false;
+  bool _slowWake = false;
   bool _obscurePassword = true;
   String? _error;
+  Timer? _wakeTimer;
 
   @override
   void initState() {
@@ -38,10 +42,12 @@ class _AuthScreenState extends State<AuthScreen>
     _tabs.addListener(() {
       if (mounted) setState(() {});
     });
+    widget.api.warmUpServer();
   }
 
   @override
   void dispose() {
+    _wakeTimer?.cancel();
     _tabs.dispose();
     _nameCtrl.dispose();
     _emailCtrl.dispose();
@@ -49,12 +55,34 @@ class _AuthScreenState extends State<AuthScreen>
     super.dispose();
   }
 
-  Future<void> _submitLogin() async {
+  void _startLoading() {
+    _wakeTimer?.cancel();
     setState(() {
       _loading = true;
+      _slowWake = false;
       _error = null;
     });
+    _wakeTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted && _loading) {
+        setState(() => _slowWake = true);
+      }
+    });
+  }
+
+  void _stopLoading() {
+    _wakeTimer?.cancel();
+    if (mounted) {
+      setState(() {
+        _loading = false;
+        _slowWake = false;
+      });
+    }
+  }
+
+  Future<void> _submitLogin() async {
+    _startLoading();
     try {
+      await widget.api.setConnectionMode(offline: false);
       final user = await widget.api.login(
         identifier: _emailCtrl.text.trim(),
         password: _passwordCtrl.text,
@@ -63,16 +91,14 @@ class _AuthScreenState extends State<AuthScreen>
     } catch (e) {
       setState(() => _error = e.toString());
     } finally {
-      if (mounted) setState(() => _loading = false);
+      _stopLoading();
     }
   }
 
   Future<void> _submitSignup() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+    _startLoading();
     try {
+      await widget.api.setConnectionMode(offline: false);
       final user = await widget.api.signup(
         name: _nameCtrl.text.trim(),
         email: _emailCtrl.text.trim(),
@@ -88,7 +114,23 @@ class _AuthScreenState extends State<AuthScreen>
     } catch (e) {
       setState(() => _error = e.toString());
     } finally {
-      if (mounted) setState(() => _loading = false);
+      _stopLoading();
+    }
+  }
+
+  Future<void> _continueOffline() async {
+    _startLoading();
+    try {
+      await widget.api.setConnectionMode(offline: true);
+      final user = await widget.api.login(
+        identifier: 'demo@healthifycore.local',
+        password: 'password123',
+      );
+      widget.onAuthenticated(user);
+    } catch (e) {
+      setState(() => _error = e.toString());
+    } finally {
+      _stopLoading();
     }
   }
 
@@ -227,6 +269,32 @@ class _AuthScreenState extends State<AuthScreen>
                       ],
                     ),
                   ),
+                  if (_slowWake) ...[
+                    const SizedBox(height: 10),
+                    Text(
+                      'Waking up cloud server... this can take ~30s on first launch, or continue offline below.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                    ),
+                  ],
+                  if (!kIsWeb) ...[
+                    const SizedBox(height: 14),
+                    SizedBox(
+                      width: double.infinity,
+                      child: MensuraSoftButton(
+                        height: 48,
+                        onPressed: _loading ? null : _continueOffline,
+                        child: Text(
+                          'Continue Without Account (Offline)',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                            color: cs.onSurface,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),

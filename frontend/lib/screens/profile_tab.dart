@@ -143,6 +143,86 @@ class _ProfileTabState extends State<ProfileTab> {
     widget.onSelectHistoryDate?.call(iso);
   }
 
+  void _showPrivacyPolicyDialog() {
+    final cs = Theme.of(context).colorScheme;
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Health Fuel Privacy Policy'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Health Fuel collects your profile metrics, meal/workout/tracker logs, and optional progress photos solely to calculate nutrition targets and sync your personal journal.',
+                style: TextStyle(fontSize: 13, height: 1.4),
+              ),
+              const SizedBox(height: 10),
+              const Text(
+                'We do not sell personal or health data to advertisers or third parties. You can permanently delete your account and all synced data at any time.',
+                style: TextStyle(fontSize: 13, height: 1.4),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'Full policy: ${ApiClient.cloudBackendUrl}/privacy\nDeletion help: ${ApiClient.cloudBackendUrl}/account-deletion',
+                style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _confirmDeleteAccount() async {
+    final cs = Theme.of(context).colorScheme;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete Account & Data?'),
+        content: const Text(
+          'This permanently erases your profile, food logs, workout history, water/sleep/weight/fasting trackers, and saved progress photos. This action cannot be undone.',
+          style: TextStyle(fontSize: 13, height: 1.4),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: cs.error,
+              foregroundColor: cs.onError,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Delete Permanently'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _saving = true);
+    try {
+      await widget.api.deleteAccount();
+      widget.onLoggedOut();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not delete account: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
   List<({String label, double value, bool isActive})> _buildWeeklyBars() {
     const weekdays = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
     final now = DateTime.now();
@@ -853,6 +933,51 @@ class _ProfileTabState extends State<ProfileTab> {
           ),
         ),
         const SizedBox(height: 20),
+
+        sectionLabel('Privacy & Account'),
+        MensuraCard(
+          radius: 16,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+          child: Column(
+            children: [
+              ListTile(
+                dense: true,
+                contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                leading: Icon(Icons.lock_outline, color: cs.onSurfaceVariant),
+                title: const Text(
+                  'Privacy Policy',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
+                subtitle: Text(
+                  'How your health and nutrition data is handled',
+                  style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: _showPrivacyPolicyDialog,
+              ),
+              const MensuraDashedDivider(),
+              ListTile(
+                dense: true,
+                contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                leading: Icon(Icons.delete_outline, color: cs.error),
+                title: Text(
+                  'Delete Account & Data',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    color: cs.error,
+                  ),
+                ),
+                subtitle: Text(
+                  'Permanently erase your profile and all synced logs',
+                  style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
+                ),
+                trailing: Icon(Icons.chevron_right, color: cs.error),
+                onTap: _saving ? null : _confirmDeleteAccount,
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
 
         // Mensura Full-width Sign Out Button
         SizedBox(

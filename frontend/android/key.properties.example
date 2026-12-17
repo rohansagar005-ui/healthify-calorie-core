@@ -1,0 +1,7 @@
+# Copy this file to frontend/android/key.properties (gitignored) before building a Play Store .aab:
+# Generate your upload keystore once with:
+#   keytool -genkey -v -keystore android/healthfuel-upload.jks -storetype JKS -keyalg RSA -keysize 2048 -validity 10000 -alias upload
+storePassword=REPLACE_WITH_STORE_PASSWORD
+keyPassword=REPLACE_WITH_KEY_PASSWORD
+keyAlias=upload
+storeFile=healthfuel-upload.jks

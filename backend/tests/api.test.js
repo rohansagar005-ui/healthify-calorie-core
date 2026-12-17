@@ -737,3 +737,30 @@ test('POST /api/v1/foods/request records missing food requirement and exposes ad
     else process.env.ADMIN_SECRET = prevSecret;
   }
 });
+
+test('GET /privacy, /account-deletion, and DELETE /api/v1/auth/account erase account & data', async () => {
+  const privacyRes = await fetch(`${baseUrl}/privacy`);
+  assert.equal(privacyRes.status, 200);
+  const privacyHtml = await privacyRes.text();
+  assert.match(privacyHtml, /Health Fuel Privacy Policy/);
+
+  const delPageRes = await fetch(`${baseUrl}/account-deletion`);
+  assert.equal(delPageRes.status, 200);
+  const delHtml = await delPageRes.text();
+  assert.match(delHtml, /Delete Your Health Fuel Account/);
+
+  const signup = await req('POST', '/api/v1/auth/signup', {
+    name: 'Delete Me',
+    email: 'deleteme@example.com',
+    password: 'password123',
+  });
+  assert.equal(signup.status, 201);
+  const tempToken = signup.data.access_token;
+
+  const delRes = await req('DELETE', '/api/v1/auth/account', null, tempToken);
+  assert.equal(delRes.status, 200);
+  assert.equal(delRes.data.ok, true);
+
+  const meAfter = await req('GET', '/api/v1/auth/me', null, tempToken);
+  assert.equal(meAfter.status, 404);
+});

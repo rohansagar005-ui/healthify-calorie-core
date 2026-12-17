@@ -1,4 +1,4 @@
-package com.healthifycore.healthify_calorie_app
+package com.healthfuel.app
 
 import android.Manifest
 import android.content.Context

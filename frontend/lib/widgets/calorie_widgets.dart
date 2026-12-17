@@ -316,7 +316,7 @@ class MicroNutrientsPanel extends StatelessWidget {
   }
 }
 
-/// Interactive HealthifyMe food portion, macro & micronutrient calculator sheet.
+/// Interactive Health Fuel food portion, macro & micronutrient calculator sheet.
 class FoodCalculatorSheet extends StatefulWidget {
   final FoodItem food;
   final String initialMealType;

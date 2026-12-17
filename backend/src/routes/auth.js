@@ -238,9 +238,9 @@ router.post('/login', async (req, res) => {
 });
 
 async function deliverOtpEmail(toEmail, code) {
-  const subject = 'Your NutriPulse Login OTP';
+  const subject = 'Your Health Fuel Login OTP';
   const text = `Your one-time verification code is ${code}. It expires in 10 minutes.`;
-  const html = `<div style="font-family:sans-serif;padding:16px"><h2>NutriPulse</h2><p>Your login verification code is:</p><div style="font-size:28px;font-weight:bold;letter-spacing:4px;margin:16px 0">${code}</div><p>This code expires in 10 minutes.</p></div>`;
+  const html = `<div style="font-family:sans-serif;padding:16px"><h2>Health Fuel</h2><p>Your login verification code is:</p><div style="font-size:28px;font-weight:bold;letter-spacing:4px;margin:16px 0">${code}</div><p>This code expires in 10 minutes.</p></div>`;
   return deliverEmail({ to: toEmail, subject, text, html });
 }
 
@@ -287,7 +287,7 @@ router.post('/otp/send', async (req, res) => {
 router.post('/otp/verify', async (req, res) => {
   const identifier = String(req.body?.identifier || req.body?.email || req.body?.phone || '').trim().toLowerCase();
   const code = String(req.body?.code || req.body?.otp || '').trim();
-  const name = String(req.body?.name || 'Healthify User').trim();
+  const name = String(req.body?.name || 'Health Fuel User').trim();
 
   if (!identifier || !code) {
     return res.status(400).json({ error: 'identifier and code are required' });
@@ -456,6 +456,49 @@ router.put('/profile', requireAuth, async (req, res) => {
   const updated = appDb.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
   await firestoreSync.upsertDoc('users', updated);
   return res.json({ user: sanitizeUser(updated) });
+});
+
+router.delete('/account', requireAuth, async (req, res) => {
+  try {
+    const userId = req.user.id;
+    const current = appDb.prepare('SELECT * FROM users WHERE id = ?').get(userId);
+    if (!current) return res.status(404).json({ error: 'User not found' });
+
+    const { TABLES_IN_ORDER } = require('../firestoreSync');
+    const fsDeletes = [];
+    if (firestoreSync.isEnabled()) {
+      const userTables = TABLES_IN_ORDER.filter(
+        (t) => !['users', 'global_foods_cache', 'food_requests'].includes(t.table)
+      );
+      for (const spec of userTables) {
+        const rows = appDb.prepare(`SELECT * FROM ${spec.table} WHERE user_id = ?`).all(userId);
+        for (const r of rows) {
+          fsDeletes.push([spec.table, spec.docKey(r)]);
+        }
+      }
+      fsDeletes.push(['users', String(userId)]);
+    }
+
+    if (current.email) {
+      appDb
+        .prepare('DELETE FROM otp_codes WHERE lower(identifier) = lower(?)')
+        .run(current.email);
+    }
+    if (current.phone) {
+      appDb.prepare('DELETE FROM otp_codes WHERE identifier = ?').run(current.phone);
+    }
+    appDb.prepare('DELETE FROM users WHERE id = ?').run(userId);
+
+    if (fsDeletes.length > 0) {
+      await Promise.allSettled(
+        fsDeletes.map(([table, docId]) => firestoreSync.deleteDoc(table, docId))
+      );
+    }
+
+    return res.json({ ok: true, deleted_user_id: userId });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
 });
 
 function requireAdminSecret(req, res, next) {

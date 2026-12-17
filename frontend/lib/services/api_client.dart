@@ -48,7 +48,23 @@ class ApiClient {
     final prefs = await SharedPreferences.getInstance();
     _accessToken = prefs.getString('access_token');
     _refreshToken = prefs.getString('refresh_token');
-    useLocalEngine = false;
+    if (!kIsWeb && !_explicitHttpClient && prefs.getString('connection_mode') == 'local') {
+      try {
+        await _localEngine.init();
+        useLocalEngine = true;
+      } catch (_) {
+        useLocalEngine = false;
+      }
+    } else {
+      useLocalEngine = false;
+    }
+  }
+
+  Future<void> warmUpServer() async {
+    if (useLocalEngine || _explicitHttpClient) return;
+    try {
+      await _http.get(Uri.parse('$baseUrl/health')).timeout(const Duration(seconds: 20));
+    } catch (_) {}
   }
 
   Future<void> setConnectionMode({required bool offline, String? serverUrl}) async {
@@ -242,6 +258,13 @@ class ApiClient {
     try {
       await _request('POST', '/api/v1/auth/logout', auth: false, body: {'refresh_token': _refreshToken});
     } catch (_) {}
+    await setConnectionMode(offline: false);
+    await clearTokens();
+  }
+
+  Future<void> deleteAccount() async {
+    await _request('DELETE', '/api/v1/auth/account');
+    await setConnectionMode(offline: false);
     await clearTokens();
   }
 

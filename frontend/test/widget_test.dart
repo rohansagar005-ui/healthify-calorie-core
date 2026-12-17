@@ -86,6 +86,7 @@ void main() {
     expect(find.text('Health Fuel'), findsOneWidget);
     expect(find.text('Login'), findsOneWidget);
     expect(find.text('Sign Up'), findsOneWidget);
+    expect(find.text('Continue Without Account (Offline)'), findsOneWidget);
     expect(find.text('OTP'), findsNothing);
     expect(find.textContaining('Server:'), findsNothing);
   });
@@ -1390,5 +1391,77 @@ void main() {
     expect(find.text('Can Spend on Food'), findsOneWidget);
     expect(find.text('1260 / 2460 kcal'), findsOneWidget);
     expect(find.text('1260 kcal left'), findsOneWidget);
+  });
+
+  testWidgets('ProfileTab Delete Account & Data confirms and invokes DELETE /api/v1/auth/account', (tester) async {
+    bool deleteCalled = false;
+    bool loggedOut = false;
+
+    const user = UserProfile(
+      id: 1,
+      name: 'Test User',
+      email: 'test@example.com',
+      gender: 'male',
+      age: 28,
+      heightCm: 175,
+      weightKg: 75,
+      targetWeightKg: 68,
+      activityLevel: 'moderate',
+      goalType: 'lose',
+      bmr: 1700,
+      tdee: 2500,
+      dailyCalorieBudget: 2000,
+      proteinBudgetG: 110,
+      carbsBudgetG: 240,
+      fatsBudgetG: 65,
+      fibreBudgetG: 30,
+      waterGoalMl: 2500,
+      stepsGoal: 8000,
+      sleepGoalHours: 8,
+      mealBudgets: [],
+    );
+
+    final mockApi = ApiClient(
+      client: MockClient((req) async {
+        if (req.method == 'DELETE' && req.url.path.endsWith('/auth/account')) {
+          deleteCalled = true;
+          return http.Response(jsonEncode({'ok': true}), 200);
+        }
+        return http.Response('{}', 200);
+      }),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeController().buildTheme(Brightness.light),
+        home: Scaffold(
+          body: ProfileTab(
+            api: mockApi,
+            user: user,
+            themeController: ThemeController(),
+            history: const [],
+            onProfileUpdated: (_) {},
+            onLoggedOut: () => loggedOut = true,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.text('Delete Account & Data'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Privacy Policy'), findsOneWidget);
+    await tester.tap(find.text('Delete Account & Data'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Delete Account & Data?'), findsOneWidget);
+    await tester.tap(find.text('Delete Permanently'));
+    await tester.pumpAndSettle();
+
+    expect(deleteCalled, isTrue);
+    expect(loggedOut, isTrue);
   });
 }

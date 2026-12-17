@@ -1,11 +1,15 @@
 *.apk
+*.aab
 *.xapk
+*.jks
+*.keystore
 *.db-shm
 *.db-wal
 backend/node_modules/
 backend/data/healthify_app.db*
 frontend/build/
 frontend/.dart_tool/
+frontend/android/key.properties
 frontend/assets/data/healthify_foods.db
 .env
 backend/.env
