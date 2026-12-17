@@ -818,6 +818,107 @@ test('admin overview, foods, workouts, activity, request status, and user delete
       password: 'password123',
     });
     assert.equal(extraUser.status, 201);
+
+    // Manual admin food add (global with per_serving -> per_100g conversion), search visibility, edit, and delete
+    const addGlobalFoodRes = await fetch(`${baseUrl}/api/v1/auth/admin/foods`, {
+      method: 'POST',
+      headers: hdrs,
+      body: JSON.stringify({
+        source: 'global',
+        food_name: 'Admin Special Paneer Wrap',
+        food_category: 'R',
+        barcode: '8901234500099',
+        measure_name: '1 wrap (200g)',
+        measure_weight: 200,
+        input_mode: 'per_serving',
+        calories: 500,
+        protein: 30,
+        carbs: 50,
+        fats: 18,
+        fibre: 6,
+      }),
+    });
+    assert.equal(addGlobalFoodRes.status, 201);
+    const addedGlobal = await addGlobalFoodRes.json();
+    assert.equal(addedGlobal.item.calories, 250);
+    assert.equal(addedGlobal.item.protein, 15);
+    assert.equal(addedGlobal.item.barcode, '8901234500099');
+
+    const userSearchWrap = await req(
+      'GET',
+      '/api/v1/foods/search?q=Admin%20Special%20Paneer%20Wrap',
+      null,
+      extraUser.data.access_token
+    );
+    assert.equal(userSearchWrap.status, 200);
+    assert.ok(userSearchWrap.data.items.some((f) => f.food_name === 'Admin Special Paneer Wrap'));
+
+    const editGlobalFoodRes = await fetch(`${baseUrl}/api/v1/auth/admin/foods/global/${addedGlobal.item.fdc_id}`, {
+      method: 'PUT',
+      headers: hdrs,
+      body: JSON.stringify({
+        food_name: 'Admin Special Paneer Wrap v2',
+        food_category: 'PF',
+        barcode: '8901234500099',
+        measure_name: '1 wrap',
+        measure_weight: 200,
+        input_mode: 'per_100g',
+        calories: 265,
+        protein: 16,
+        carbs: 26,
+        fats: 9,
+        fibre: 3,
+      }),
+    });
+    assert.equal(editGlobalFoodRes.status, 200);
+    const editedGlobal = await editGlobalFoodRes.json();
+    assert.equal(editedGlobal.item.food_name, 'Admin Special Paneer Wrap v2');
+    assert.equal(editedGlobal.item.calories, 265);
+
+    const addCustomFoodRes = await fetch(`${baseUrl}/api/v1/auth/admin/foods`, {
+      method: 'POST',
+      headers: hdrs,
+      body: JSON.stringify({
+        source: 'custom',
+        user_id: extraUser.data.user.id,
+        food_name: 'Admin Custom Mix',
+        calories: 320,
+        protein: 20,
+        carbs: 40,
+        fats: 8,
+        fibre: 5,
+      }),
+    });
+    assert.equal(addCustomFoodRes.status, 201);
+    const addedCustom = await addCustomFoodRes.json();
+
+    const delBaseRes = await fetch(`${baseUrl}/api/v1/auth/admin/foods/base/1`, {
+      method: 'DELETE',
+      headers: hdrs,
+    });
+    assert.equal(delBaseRes.status, 400);
+
+    const delCustomRes = await fetch(`${baseUrl}/api/v1/auth/admin/foods/custom/${addedCustom.item.id}`, {
+      method: 'DELETE',
+      headers: hdrs,
+    });
+    assert.equal(delCustomRes.status, 200);
+
+    const delGlobalRes = await fetch(`${baseUrl}/api/v1/auth/admin/foods/global/${addedGlobal.item.fdc_id}`, {
+      method: 'DELETE',
+      headers: hdrs,
+    });
+    assert.equal(delGlobalRes.status, 200);
+
+    const userSearchAfterDel = await req(
+      'GET',
+      '/api/v1/foods/search?q=Admin%20Special%20Paneer%20Wrap',
+      null,
+      extraUser.data.access_token
+    );
+    assert.equal(userSearchAfterDel.status, 200);
+    assert.ok(!userSearchAfterDel.data.items.some((f) => /Admin Special Paneer Wrap/i.test(f.food_name)));
+
     const delUserRes = await fetch(`${baseUrl}/api/v1/auth/admin/users/${extraUser.data.user.id}`, {
       method: 'DELETE',
       headers: hdrs,

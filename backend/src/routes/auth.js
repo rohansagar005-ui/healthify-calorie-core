@@ -5,8 +5,9 @@ const jwt = require('jsonwebtoken');
 const { appDb, foodsDb, firestoreSync } = require('../db');
 const config = require('../config');
 const { requireAuth } = require('../middleware/auth');
-const { calculateBmrAndBudget } = require('../services/nutrition');
+const { calculateBmrAndBudget, round2 } = require('../services/nutrition');
 const { hasEmailProvider, deliverEmail } = require('../services/mailer');
+const { upsertGlobalBarcodeFood } = require('./foods');
 
 const router = express.Router();
 
@@ -772,10 +773,16 @@ router.get('/admin/foods', requireAdminSecret, (req, res) => {
     const items = appDb
       .prepare(
         `SELECT fdc_id, food_name, food_category, barcode, calories, protein, fats, carbs, fibre,
+                sugar, saturated_fats, cholesterol, sodium, image_url,
                 measure_name, measure_weight, source, created_at
          FROM global_foods_cache
          ${where}
-         ORDER BY fdc_id DESC LIMIT ? OFFSET ?`
+         ORDER BY CASE
+           WHEN source = 'admin' THEN 0
+           WHEN source = 'community' THEN 1
+           ELSE 2
+         END ASC, fdc_id DESC
+         LIMIT ? OFFSET ?`
       )
       .all(...params, limit, offset);
     return res.json({ source: 'global', total, limit, offset, summary, items });
@@ -818,6 +825,202 @@ router.get('/admin/foods', requireAdminSecret, (req, res) => {
     .all(...params, limit, offset);
 
   return res.json({ source: 'base', total, limit, offset, summary, items });
+});
+
+function normalizeAdminFoodInput(body = {}, defaultCategory = 'PF') {
+  const foodName = String(body.food_name || '').trim();
+  if (!foodName) return { error: 'food_name is required' };
+
+  const measureWeightRaw = Number(body.measure_weight);
+  const measureWeight = Number.isFinite(measureWeightRaw) && measureWeightRaw > 0 ? round2(measureWeightRaw) : 100;
+  const measureName = String(body.measure_name || 'serve').trim().slice(0, 30) || 'serve';
+  const inputMode = String(body.input_mode || 'per_100g').toLowerCase();
+  const scale = inputMode === 'per_serving' && measureWeight > 0 ? 100 / measureWeight : 1;
+
+  const macro = (key) => {
+    const n = Number(body[key]);
+    if (!Number.isFinite(n) || n < 0) return 0;
+    return round2(n * scale);
+  };
+  const optionalMicro = (key) => {
+    if (body[key] === '' || body[key] === null || body[key] === undefined) return null;
+    const n = Number(body[key]);
+    if (!Number.isFinite(n) || n < 0) return null;
+    return round2(n * scale);
+  };
+
+  return {
+    food_name: foodName.slice(0, 180),
+    food_category: String(body.food_category || defaultCategory).trim().toUpperCase().slice(0, 8) || defaultCategory,
+    barcode: String(body.barcode || '').replace(/[^0-9A-Za-z]/g, '').trim() || null,
+    image_url: body.image_url ? String(body.image_url).trim() : null,
+    measure_name: measureName,
+    measure_weight: measureWeight,
+    calories: macro('calories'),
+    protein: macro('protein'),
+    fats: macro('fats'),
+    carbs: macro('carbs'),
+    fibre: macro('fibre'),
+    sugar: optionalMicro('sugar'),
+    saturated_fats: optionalMicro('saturated_fats'),
+    cholesterol: optionalMicro('cholesterol'),
+    sodium: optionalMicro('sodium'),
+  };
+}
+
+router.post('/admin/foods', requireAdminSecret, async (req, res) => {
+  const source = String(req.body?.source || 'global').toLowerCase();
+  if (!['global', 'custom'].includes(source)) {
+    return res.status(400).json({ error: 'Manual foods can only be added to global or custom' });
+  }
+  const parsed = normalizeAdminFoodInput(req.body, source === 'custom' ? 'C' : 'PF');
+  if (parsed.error) return res.status(400).json({ error: parsed.error });
+
+  let item;
+  if (source === 'custom') {
+    const userId = Number(req.body?.user_id);
+    const owner = Number.isInteger(userId) ? appDb.prepare('SELECT id, name, email FROM users WHERE id = ?').get(userId) : null;
+    if (!owner) {
+      return res.status(400).json({ error: 'Valid user_id is required when adding a user custom food' });
+    }
+    const info = appDb
+      .prepare(
+        `INSERT INTO custom_foods (
+          user_id, food_name, food_category, calories, protein, fats, carbs, fibre,
+          sugar, saturated_fats, cholesterol, sodium, measure_name, measure_weight
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        owner.id,
+        parsed.food_name,
+        parsed.food_category,
+        parsed.calories,
+        parsed.protein,
+        parsed.fats,
+        parsed.carbs,
+        parsed.fibre,
+        parsed.sugar,
+        parsed.saturated_fats,
+        parsed.cholesterol,
+        parsed.sodium,
+        parsed.measure_name,
+        parsed.measure_weight
+      );
+    item = appDb
+      .prepare(
+        `SELECT cf.*, u.name AS owner_name, u.email AS owner_email
+         FROM custom_foods cf LEFT JOIN users u ON u.id = cf.user_id
+         WHERE cf.id = ?`
+      )
+      .get(info.lastInsertRowid);
+    await firestoreSync.upsertDoc('custom_foods', item);
+  } else {
+    item = await upsertGlobalBarcodeFood({
+      ...parsed,
+      source: 'admin',
+    });
+  }
+
+  const reqId = Number(req.body?.request_id);
+  if (Number.isInteger(reqId) && reqId > 0) {
+    appDb.prepare('UPDATE food_requests SET status = ? WHERE id = ?').run('added', reqId);
+    const updatedReq = appDb.prepare('SELECT * FROM food_requests WHERE id = ?').get(reqId);
+    if (updatedReq) await firestoreSync.upsertDoc('food_requests', updatedReq);
+  }
+
+  return res.status(201).json({ ok: true, source, item });
+});
+
+router.put('/admin/foods/:source/:id', requireAdminSecret, async (req, res) => {
+  const source = String(req.params.source || '').toLowerCase();
+  const idNum = Math.abs(Math.trunc(Number(req.params.id)));
+  if (!Number.isInteger(idNum) || idNum <= 0) {
+    return res.status(400).json({ error: 'Invalid food id' });
+  }
+  if (!['global', 'custom'].includes(source)) {
+    return res.status(400).json({ error: 'Only global and custom foods can be edited' });
+  }
+
+  const parsed = normalizeAdminFoodInput(req.body, source === 'custom' ? 'C' : 'PF');
+  if (parsed.error) return res.status(400).json({ error: parsed.error });
+
+  if (source === 'custom') {
+    const existing = appDb.prepare('SELECT * FROM custom_foods WHERE id = ?').get(idNum);
+    if (!existing) return res.status(404).json({ error: 'Custom food not found' });
+
+    appDb
+      .prepare(
+        `UPDATE custom_foods SET
+          food_name = ?, food_category = ?, calories = ?, protein = ?, fats = ?, carbs = ?, fibre = ?,
+          sugar = ?, saturated_fats = ?, cholesterol = ?, sodium = ?,
+          measure_name = ?, measure_weight = ?
+         WHERE id = ?`
+      )
+      .run(
+        parsed.food_name,
+        parsed.food_category,
+        parsed.calories,
+        parsed.protein,
+        parsed.fats,
+        parsed.carbs,
+        parsed.fibre,
+        parsed.sugar,
+        parsed.saturated_fats,
+        parsed.cholesterol,
+        parsed.sodium,
+        parsed.measure_name,
+        parsed.measure_weight,
+        idNum
+      );
+    const updated = appDb
+      .prepare(
+        `SELECT cf.*, u.name AS owner_name, u.email AS owner_email
+         FROM custom_foods cf LEFT JOIN users u ON u.id = cf.user_id
+         WHERE cf.id = ?`
+      )
+      .get(idNum);
+    await firestoreSync.upsertDoc('custom_foods', updated);
+    return res.json({ ok: true, source: 'custom', item: updated });
+  }
+
+  const existing = appDb.prepare('SELECT * FROM global_foods_cache WHERE fdc_id = ?').get(idNum);
+  if (!existing) return res.status(404).json({ error: 'Global food not found' });
+
+  const item = await upsertGlobalBarcodeFood({
+    fdc_id: existing.fdc_id,
+    ...parsed,
+    image_url: parsed.image_url ?? existing.image_url,
+    source: existing.source || 'admin',
+  });
+  return res.json({ ok: true, source: 'global', item });
+});
+
+router.delete('/admin/foods/:source/:id', requireAdminSecret, async (req, res) => {
+  const source = String(req.params.source || '').toLowerCase();
+  const idNum = Math.abs(Math.trunc(Number(req.params.id)));
+  if (!Number.isInteger(idNum) || idNum <= 0) {
+    return res.status(400).json({ error: 'Invalid food id' });
+  }
+  if (source === 'base') {
+    return res.status(400).json({ error: 'Base catalog SQLite foods are read-only; add/manage overrides in Global Catalog.' });
+  }
+  if (!['global', 'custom'].includes(source)) {
+    return res.status(400).json({ error: 'Invalid food source' });
+  }
+
+  if (source === 'custom') {
+    const existing = appDb.prepare('SELECT id, food_name FROM custom_foods WHERE id = ?').get(idNum);
+    if (!existing) return res.status(404).json({ error: 'Custom food not found' });
+    appDb.prepare('DELETE FROM custom_foods WHERE id = ?').run(idNum);
+    await firestoreSync.deleteDoc('custom_foods', String(idNum));
+    return res.json({ ok: true, source: 'custom', deleted_id: idNum, food_name: existing.food_name });
+  }
+
+  const existing = appDb.prepare('SELECT fdc_id, food_name FROM global_foods_cache WHERE fdc_id = ?').get(idNum);
+  if (!existing) return res.status(404).json({ error: 'Global food not found' });
+  appDb.prepare('DELETE FROM global_foods_cache WHERE fdc_id = ?').run(idNum);
+  await firestoreSync.deleteDoc('global_foods_cache', String(idNum));
+  return res.json({ ok: true, source: 'global', deleted_id: idNum, food_name: existing.food_name });
 });
 
 router.get('/admin/workouts', requireAdminSecret, (req, res) => {

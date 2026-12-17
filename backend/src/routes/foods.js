@@ -487,6 +487,35 @@ function getRecentLoggedFoods(userId, category, limit = 12) {
   return items;
 }
 
+function searchLocalGlobalFoods(q, category, limit = 15) {
+  const cleanQ = String(q || '').trim();
+  if (!cleanQ) return [];
+  const tokens = cleanQ.split(/\s+/).filter(Boolean);
+  const conds = [
+    `(${tokens.map(() => 'lower(food_name) LIKE lower(?)').join(' AND ')} OR barcode LIKE ?)`,
+  ];
+  const params = [...tokens.map((t) => `%${t}%`), `%${cleanQ}%`];
+  if (category) {
+    conds.push('upper(food_category) = ?');
+    params.push(String(category).toUpperCase());
+  }
+  const rows = appDb
+    .prepare(
+      `SELECT * FROM global_foods_cache
+       WHERE ${conds.join(' AND ')}
+       ORDER BY CASE
+         WHEN source = 'admin' THEN 0
+         WHEN source = 'community' THEN 1
+         ELSE 2
+       END ASC,
+       CASE WHEN lower(food_name) LIKE lower(?) THEN 0 ELSE 1 END ASC,
+       fdc_id DESC
+       LIMIT ?`
+    )
+    .all(...params, `${cleanQ}%`, limit);
+  return rows.map(formatGlobalFood);
+}
+
 router.get('/search', requireAuth, async (req, res) => {
   const q = String(req.query.q || '').trim();
   const mealType = String(req.query.meal_type || 'B').trim().toUpperCase();
@@ -512,6 +541,8 @@ router.get('/search', requireAuth, async (req, res) => {
   const customFormatted = offset === 0 ? customRows.map(formatCustomFood) : [];
   const catalogFormatted = searchCatalogRows(q, mealType, category, limit, offset);
 
+  const localGlobalFormatted = q.length >= 1 && offset === 0 ? searchLocalGlobalFoods(q, category, 15) : [];
+
   let globalFormatted = [];
   if (q.length >= 2 && offset === 0 && (!category || category === 'PF') && (includeGlobal || catalogFormatted.length < 10)) {
     globalFormatted = await searchGlobalUsdaFoods(q, 30);
@@ -519,8 +550,9 @@ router.get('/search', requireAuth, async (req, res) => {
     const featuredBrands = appDb
       .prepare(
         `SELECT * FROM global_foods_cache
-         WHERE fdc_id IN (9000001, 9000003, 9000035, 9000037, 9000066, 9000072)
-         ORDER BY fdc_id ASC`
+         WHERE source = 'admin' OR fdc_id IN (9000001, 9000003, 9000035, 9000037, 9000066, 9000072)
+         ORDER BY CASE WHEN source = 'admin' THEN 0 ELSE 1 END ASC, fdc_id DESC
+         LIMIT 12`
       )
       .all();
     globalFormatted = featuredBrands.map(formatGlobalFood);
@@ -528,7 +560,7 @@ router.get('/search', requireAuth, async (req, res) => {
 
   const seen = new Set();
   const combined = [];
-  for (const item of [...recentFormatted, ...customFormatted, ...catalogFormatted, ...globalFormatted]) {
+  for (const item of [...recentFormatted, ...customFormatted, ...localGlobalFormatted, ...catalogFormatted, ...globalFormatted]) {
     const key = `${item.is_custom_food ? 'c' : 'f'}:${item.food_id}`;
     if (seen.has(key)) continue;
     seen.add(key);
@@ -664,7 +696,8 @@ function extractOffNutrition(p) {
 }
 
 async function upsertGlobalBarcodeFood({
-  barcode,
+  fdc_id = null,
+  barcode = null,
   food_name,
   food_category = 'PF',
   calories = 0,
@@ -688,7 +721,10 @@ async function upsertGlobalBarcodeFood({
   source = 'community',
 }) {
   const cleanCode = String(barcode || '').replace(/[^0-9A-Za-z]/g, '').trim();
-  const fdcId = numericIdFromCode(`bc_${cleanCode || food_name}`);
+  const fdcId =
+    Number(fdc_id) > 0
+      ? Math.trunc(Number(fdc_id))
+      : numericIdFromCode(cleanCode ? `bc_${cleanCode}` : `admin_${Date.now()}_${food_name}`);
   appDb
     .prepare(
       `INSERT INTO global_foods_cache (
@@ -698,6 +734,7 @@ async function upsertGlobalBarcodeFood({
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(fdc_id) DO UPDATE SET
         food_name = excluded.food_name,
+        food_category = excluded.food_category,
         calories = excluded.calories,
         protein = excluded.protein,
         fats = excluded.fats,
@@ -1657,3 +1694,4 @@ router.get('/:id', requireAuth, (req, res) => {
 });
 
 module.exports = router;
+module.exports.upsertGlobalBarcodeFood = upsertGlobalBarcodeFood;

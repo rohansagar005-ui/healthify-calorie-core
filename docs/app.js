@@ -11,6 +11,8 @@
     foodsOffset: 0,
     foodsLimit: 40,
     foodsTotal: 0,
+    foodItems: [],
+    foodModal: { mode: 'create', source: 'global', id: null, requestId: null },
     workoutsOffset: 0,
     workoutsLimit: 40,
     workoutsTotal: 0,
@@ -421,27 +423,43 @@
       throw err;
     }
     state.foodsTotal = data.total || 0;
+    state.foodItems = data.items || [];
     const sum = data.summary || {};
     $('src-base-cnt').textContent = Number(sum.base_count || 0).toLocaleString();
     $('src-global-cnt').textContent = sum.global_count ?? 0;
     $('src-custom-cnt').textContent = sum.custom_count ?? 0;
 
     $('foods-table').innerHTML = renderTable(
-      ['ID', 'Food Name', 'Category', 'Per 100g Macros', 'Default Serve', 'Extra'],
-      (data.items || []).map((f) => ({
-        cells: [
-          `#${esc(f.food_id || f.fdc_id || f.id)}`,
-          `<strong>${esc(f.food_name)}</strong>`,
-          `<span class="badge">${esc(f.food_category || '-')}</span>`,
-          `<strong>${Math.round(f.calories || 0)} kcal</strong> · P ${Number(f.protein || 0).toFixed(1)}g · C ${Number(f.carbs || 0).toFixed(1)}g · F ${Number(f.fats || 0).toFixed(1)}g`,
-          `${esc(f.measure_name || 'serve')} (${Math.round(f.measure_weight || 100)}g)`,
-          f.owner_email
-            ? esc(f.owner_email)
-            : f.barcode
-            ? `<code>${esc(f.barcode)}</code>`
-            : `<span style="color:var(--muted)">Rank ${esc(f.food_rank ?? '-')}</span>`,
-        ],
-      }))
+      ['ID', 'Food Name', 'Category', 'Per 100g Macros', 'Default Serve', 'Extra', 'Actions'],
+      state.foodItems.map((f, idx) => {
+        const extra = f.owner_email
+          ? esc(f.owner_email)
+          : f.barcode
+          ? `<code>${esc(f.barcode)}</code>${f.source ? ` <span class="badge">${esc(f.source)}</span>` : ''}`
+          : f.source
+          ? `<span class="badge">${esc(f.source)}</span>`
+          : `<span style="color:var(--muted)">Rank ${esc(f.food_rank ?? '-')}</span>`;
+
+        const actions =
+          state.foodsSource === 'base'
+            ? `<button class="btn btn-sm" data-food-copy="${idx}">Copy -&gt; Global</button>`
+            : `<div style="display:flex;gap:6px;flex-wrap:wrap">
+                <button class="btn btn-sm" data-food-edit="${idx}">Edit</button>
+                <button class="btn btn-sm btn-danger" data-food-del="${idx}">Delete</button>
+               </div>`;
+
+        return {
+          cells: [
+            `#${esc(f.food_id || f.fdc_id || f.id)}`,
+            `<strong>${esc(f.food_name)}</strong>`,
+            `<span class="badge">${esc(f.food_category || '-')}</span>`,
+            `<strong>${Math.round(f.calories || 0)} kcal</strong> · P ${Number(f.protein || 0).toFixed(1)}g · C ${Number(f.carbs || 0).toFixed(1)}g · F ${Number(f.fats || 0).toFixed(1)}g`,
+            `${esc(f.measure_name || 'serve')} (${Math.round(f.measure_weight || 100)}g)`,
+            extra,
+            actions,
+          ],
+        };
+      })
     );
 
     const start = state.foodsTotal === 0 ? 0 : state.foodsOffset + 1;
@@ -477,6 +495,7 @@
           `<span style="font-size:12px;color:var(--muted)">${esc(r.notes || '-')}</span>`,
           statusBadge(r.status),
           `<div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button class="btn btn-sm btn-primary" data-req-add="${esc(r.id)}">Add to Catalog</button>
             <button class="btn btn-sm" data-req-id="${esc(r.id)}" data-req-status="added">Mark Added</button>
             <button class="btn btn-sm btn-danger" data-req-id="${esc(r.id)}" data-req-status="dismissed">Dismiss</button>
           </div>`,
@@ -702,6 +721,63 @@
       openUserModal(Number(userRow.dataset.userId));
       return;
     }
+    const reqAddBtn = e.target.closest('[data-req-add]');
+    if (reqAddBtn) {
+      const reqId = Number(reqAddBtn.dataset.reqAdd);
+      const r = state.requests.find((item) => item.id === reqId);
+      if (r) {
+        const label = r.brand && !String(r.food_name).toLowerCase().includes(String(r.brand).toLowerCase())
+          ? `${r.brand} ${r.food_name}`
+          : r.food_name;
+        openFoodModal({
+          mode: 'create',
+          source: 'global',
+          requestId: r.id,
+          prefill: {
+            food_name: label,
+            food_category: 'PF',
+            barcode: r.barcode || '',
+            measure_name: r.pack_size || 'serve',
+            measure_weight: 100,
+          },
+        });
+      }
+      return;
+    }
+    const foodEditBtn = e.target.closest('[data-food-edit]');
+    if (foodEditBtn) {
+      const f = state.foodItems[Number(foodEditBtn.dataset.foodEdit)];
+      if (f) {
+        openFoodModal({
+          mode: 'edit',
+          source: state.foodsSource,
+          id: state.foodsSource === 'custom' ? f.id : f.fdc_id,
+          prefill: f,
+        });
+      }
+      return;
+    }
+    const foodCopyBtn = e.target.closest('[data-food-copy]');
+    if (foodCopyBtn) {
+      const f = state.foodItems[Number(foodCopyBtn.dataset.foodCopy)];
+      if (f) {
+        openFoodModal({
+          mode: 'create',
+          source: 'global',
+          prefill: f,
+        });
+      }
+      return;
+    }
+    const foodDelBtn = e.target.closest('[data-food-del]');
+    if (foodDelBtn) {
+      const f = state.foodItems[Number(foodDelBtn.dataset.foodDel)];
+      if (f) {
+        const id = state.foodsSource === 'custom' ? f.id : f.fdc_id;
+        deleteFoodItem(state.foodsSource, id, f.food_name);
+      }
+      return;
+    }
     const reqBtn = e.target.closest('[data-req-id]');
     if (reqBtn) {
       const id = Number(reqBtn.dataset.reqId);
@@ -798,6 +874,189 @@
 
   $('load-photos-btn').addEventListener('click', () => {
     loadActivity(true).catch((err) => showBanner(err.message, true));
+  });
+
+  // Food Add / Edit / Delete Modal helpers
+  function syncFoodModalTargetFields() {
+    const src = $('food-f-source').value;
+    $('food-user-wrap').classList.toggle('hidden', src !== 'custom');
+    $('food-barcode-wrap').classList.toggle('hidden', src === 'custom');
+  }
+
+  function updateFoodPreview() {
+    const w = Math.max(Number($('food-f-mweight').value) || 100, 0.1);
+    const mode = $('food-f-mode').value;
+    const cal = Number($('food-f-cal').value) || 0;
+    const pro = Number($('food-f-pro').value) || 0;
+    const carbs = Number($('food-f-carbs').value) || 0;
+    const fat = Number($('food-f-fat').value) || 0;
+
+    const per100Scale = mode === 'per_serving' ? 100 / w : 1;
+    const perSrvScale = mode === 'per_serving' ? 1 : w / 100;
+    const r1 = (n) => Math.round(n * 10) / 10;
+
+    $('food-f-preview').innerHTML = `
+      <strong>Stored (per 100g):</strong> ${Math.round(cal * per100Scale)} kcal · P ${r1(pro * per100Scale)}g · C ${r1(carbs * per100Scale)}g · F ${r1(fat * per100Scale)}g
+      <br><strong>1 serving (${r1(w)}g):</strong> ${Math.round(cal * perSrvScale)} kcal · P ${r1(pro * perSrvScale)}g · C ${r1(carbs * perSrvScale)}g · F ${r1(fat * perSrvScale)}g
+    `;
+  }
+
+  async function ensureUsersLoadedForSelect(selectedUserId = null) {
+    if (!state.users.length) {
+      try {
+        const data = await api('/api/v1/auth/admin/users');
+        state.users = data.users || [];
+      } catch (_) {}
+    }
+    const sel = $('food-f-user');
+    sel.innerHTML = state.users.length
+      ? state.users
+          .map(
+            (u) =>
+              `<option value="${esc(u.id)}">#${esc(u.id)} — ${esc(u.name)} (${esc(u.email || u.phone || '')})</option>`
+          )
+          .join('')
+      : '<option value="">No users found</option>';
+    if (selectedUserId) sel.value = String(selectedUserId);
+  }
+
+  async function openFoodModal({ mode = 'create', source = 'global', id = null, requestId = null, prefill = {} } = {}) {
+    state.foodModal = { mode, source, id, requestId };
+    $('food-modal-err').classList.add('hidden');
+
+    const srcSelect = $('food-f-source');
+    srcSelect.value = source === 'custom' ? 'custom' : 'global';
+    srcSelect.disabled = mode === 'edit';
+
+    $('food-modal-title').textContent = mode === 'edit' ? `Edit Food #${id}` : 'Add Food to Catalog';
+    $('food-modal-delete').classList.toggle('hidden', mode !== 'edit');
+
+    await ensureUsersLoadedForSelect(prefill.user_id || null);
+    if (mode === 'edit' && source === 'custom') $('food-f-user').disabled = true;
+    else $('food-f-user').disabled = false;
+
+    $('food-f-cat').value = prefill.food_category || (srcSelect.value === 'custom' ? 'C' : 'PF');
+    $('food-f-name').value = prefill.food_name || '';
+    $('food-f-barcode').value = prefill.barcode || '';
+    $('food-f-mname').value = prefill.measure_name || 'serve';
+    $('food-f-mweight').value = prefill.measure_weight ?? 100;
+    $('food-f-mode').value = 'per_100g';
+    $('food-f-cal').value = prefill.calories ?? 0;
+    $('food-f-pro').value = prefill.protein ?? 0;
+    $('food-f-carbs').value = prefill.carbs ?? 0;
+    $('food-f-fat').value = prefill.fats ?? 0;
+    $('food-f-fib').value = prefill.fibre ?? 0;
+    $('food-f-sugar').value = prefill.sugar ?? '';
+    $('food-f-satfat').value = prefill.saturated_fats ?? '';
+    $('food-f-sodium').value = prefill.sodium ?? '';
+
+    syncFoodModalTargetFields();
+    updateFoodPreview();
+    $('food-modal').classList.remove('hidden');
+  }
+
+  async function deleteFoodItem(source, id, name) {
+    if (!window.confirm(`Delete "${name || `#${id}`}" from ${source} foods (and Firestore)?`)) return;
+    try {
+      await api(`/api/v1/auth/admin/foods/${source}/${id}`, { method: 'DELETE' });
+      $('food-modal').classList.add('hidden');
+      showBanner(`Deleted food "${name || `#${id}`}"`);
+      if (state.tab === 'foods') await loadFoods();
+      const ov = await api('/api/v1/auth/admin/overview').catch(() => null);
+      if (ov) {
+        state.overview = ov;
+        updateNavCounts();
+      }
+    } catch (err) {
+      showBanner(err.message, true);
+    }
+  }
+
+  $('add-food-btn').addEventListener('click', () => {
+    const defaultSrc = state.foodsSource === 'custom' ? 'custom' : 'global';
+    openFoodModal({ mode: 'create', source: defaultSrc });
+  });
+  $('food-modal-close').addEventListener('click', () => $('food-modal').classList.add('hidden'));
+  $('food-modal-cancel').addEventListener('click', () => $('food-modal').classList.add('hidden'));
+  $('food-modal').addEventListener('click', (e) => {
+    if (e.target.id === 'food-modal') $('food-modal').classList.add('hidden');
+  });
+  $('food-f-source').addEventListener('change', syncFoodModalTargetFields);
+  ['food-f-mweight', 'food-f-mode', 'food-f-cal', 'food-f-pro', 'food-f-carbs', 'food-f-fat'].forEach((id) => {
+    $(id).addEventListener('input', updateFoodPreview);
+    $(id).addEventListener('change', updateFoodPreview);
+  });
+
+  $('food-modal-delete').addEventListener('click', () => {
+    if (state.foodModal.mode === 'edit' && state.foodModal.id) {
+      deleteFoodItem(state.foodModal.source, state.foodModal.id, $('food-f-name').value.trim());
+    }
+  });
+
+  $('food-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errEl = $('food-modal-err');
+    errEl.classList.add('hidden');
+    const saveBtn = $('food-modal-save');
+    saveBtn.disabled = true;
+    saveBtn.textContent = 'Saving...';
+
+    const source = $('food-f-source').value;
+    const payload = {
+      source,
+      user_id: source === 'custom' ? Number($('food-f-user').value) : undefined,
+      food_name: $('food-f-name').value.trim(),
+      food_category: $('food-f-cat').value,
+      barcode: source === 'global' ? $('food-f-barcode').value.trim() || null : null,
+      measure_name: $('food-f-mname').value.trim() || 'serve',
+      measure_weight: Number($('food-f-mweight').value) || 100,
+      input_mode: $('food-f-mode').value,
+      calories: Number($('food-f-cal').value) || 0,
+      protein: Number($('food-f-pro').value) || 0,
+      carbs: Number($('food-f-carbs').value) || 0,
+      fats: Number($('food-f-fat').value) || 0,
+      fibre: Number($('food-f-fib').value) || 0,
+      sugar: $('food-f-sugar').value === '' ? null : Number($('food-f-sugar').value),
+      saturated_fats: $('food-f-satfat').value === '' ? null : Number($('food-f-satfat').value),
+      sodium: $('food-f-sodium').value === '' ? null : Number($('food-f-sodium').value),
+      request_id: state.foodModal.requestId || undefined,
+    };
+
+    try {
+      if (state.foodModal.mode === 'edit' && state.foodModal.id) {
+        await api(`/api/v1/auth/admin/foods/${state.foodModal.source}/${state.foodModal.id}`, {
+          method: 'PUT',
+          body: JSON.stringify(payload),
+        });
+        showBanner(`Updated "${payload.food_name}" in ${source} catalog.`);
+      } else {
+        await api('/api/v1/auth/admin/foods', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        showBanner(`Added "${payload.food_name}" to ${source} catalog (synced to Firestore).`);
+      }
+
+      $('food-modal').classList.add('hidden');
+      state.foodsSource = source;
+      state.foodsOffset = 0;
+      document.querySelectorAll('.food-src-btn').forEach((b) =>
+        b.classList.toggle('btn-primary', b.dataset.src === state.foodsSource)
+      );
+      if (state.tab === 'foods') await loadFoods();
+      if (state.tab === 'requests') await loadRequests();
+      const ov = await api('/api/v1/auth/admin/overview').catch(() => null);
+      if (ov) {
+        state.overview = ov;
+        updateNavCounts();
+      }
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.classList.remove('hidden');
+    } finally {
+      saveBtn.disabled = false;
+      saveBtn.textContent = 'Save Food';
+    }
   });
 
   // Restore saved session if present
