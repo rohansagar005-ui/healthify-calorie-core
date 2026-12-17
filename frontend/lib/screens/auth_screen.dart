@@ -111,15 +111,23 @@ class _AuthScreenState extends State<AuthScreen>
                   Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      const VitalArcLogo(size: 46, borderRadius: 13),
+                      const HealthFuelLogo(size: 48, borderRadius: 13),
                       const SizedBox(width: 10),
-                      Text(
-                        'VitalArc',
-                        style: TextStyle(
-                          fontSize: 26,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: -0.9,
-                          color: cs.onSurface,
+                      Text.rich(
+                        TextSpan(
+                          style: TextStyle(
+                            fontSize: 26,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.9,
+                            color: cs.onSurface,
+                          ),
+                          children: const [
+                            TextSpan(text: 'Health '),
+                            TextSpan(
+                              text: 'Fuel',
+                              style: TextStyle(color: Color(0xFFFF8C00)),
+                            ),
+                          ],
                         ),
                       ),
                     ],

@@ -79,11 +79,11 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  testWidgets('renders branded VitalArc auth screen without server switcher UI', (tester) async {
+  testWidgets('renders branded Health Fuel auth screen without server switcher UI', (tester) async {
     await tester.pumpWidget(const HealthifyCalorieApp());
     await tester.pumpAndSettle();
 
-    expect(find.text('VitalArc'), findsOneWidget);
+    expect(find.text('Health Fuel'), findsOneWidget);
     expect(find.text('Login'), findsOneWidget);
     expect(find.text('Sign Up'), findsOneWidget);
     expect(find.text('OTP'), findsNothing);
@@ -341,8 +341,8 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    // Simplified 4-tab bottom bar (Home, Trackers | center food button | Workouts, Profile) + VitalArc title + top-right date button
-    expect(find.text('VitalArc'), findsOneWidget);
+    // Simplified 4-tab bottom bar (Home, Trackers | center food button | Workouts, Profile) + Health Fuel title + top-right date button
+    expect(find.text('Health Fuel'), findsOneWidget);
     expect(find.text('Home'), findsOneWidget);
     expect(find.text('Trackers'), findsOneWidget);
     expect(find.byTooltip('Scan Your Meal'), findsOneWidget);

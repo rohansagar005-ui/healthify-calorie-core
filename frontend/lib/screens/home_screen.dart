@@ -186,7 +186,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final titles = [
-      'VitalArc',
+      'Health Fuel',
       'Trackers',
       'Foods & Meals',
       'Workouts',
@@ -324,7 +324,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             title: Row(
               children: [
                 if (!isWide || _tabIndex == 0) ...[
-                  const VitalArcLogo(size: 30, borderRadius: 9),
+                  const HealthFuelLogo(size: 30, borderRadius: 9),
                   const SizedBox(width: 10),
                 ],
                 Expanded(
@@ -401,11 +401,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            const VitalArcLogo(size: 32, borderRadius: 10),
+                            const HealthFuelLogo(size: 32, borderRadius: 10),
                             if (isExtended) ...[
                               const SizedBox(width: 10),
                               const Text(
-                                'VitalArc',
+                                'Health Fuel',
                                 style: TextStyle(
                                   fontWeight: FontWeight.w800,
                                   fontSize: 18,

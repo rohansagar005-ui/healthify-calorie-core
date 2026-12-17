@@ -3,7 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 enum AppThemePreset {
   mensura('mensura', 'Mensura Minimal', Color(0xFF171717), Color(0xFF525252)),
-  emerald('emerald', 'VitalArc Emerald', Color(0xFF0FA968), Color(0xFFFF6B35)),
+  emerald('emerald', 'Health Fuel Emerald', Color(0xFF0FA968), Color(0xFFFF6B35)),
   ocean('ocean', 'Ocean Teal', Color(0xFF0D9488), Color(0xFFF59E0B)),
   plum('plum', 'Midnight Plum', Color(0xFF7C3AED), Color(0xFFF43F5E)),
   sunset('sunset', 'Sunset Citrus', Color(0xFFEA580C), Color(0xFF0D9488));

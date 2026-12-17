@@ -598,13 +598,14 @@ class _MacroTile extends StatelessWidget {
   }
 }
 
-typedef NutriPulseLogo = VitalArcLogo;
+typedef VitalArcLogo = HealthFuelLogo;
+typedef NutriPulseLogo = HealthFuelLogo;
 
-class VitalArcLogo extends StatelessWidget {
+class HealthFuelLogo extends StatelessWidget {
   final double size;
   final double borderRadius;
 
-  const VitalArcLogo({
+  const HealthFuelLogo({
     super.key,
     this.size = 64,
     this.borderRadius = 18,
@@ -620,7 +621,7 @@ class VitalArcLogo extends StatelessWidget {
         width: size,
         height: size,
         child: CustomPaint(
-          painter: _VitalArcLogoPainter(
+          painter: _HealthFuelLogoPainter(
             primary: cs.primary,
             secondary: cs.secondary,
             isDark: isDark,
@@ -631,12 +632,12 @@ class VitalArcLogo extends StatelessWidget {
   }
 }
 
-class _VitalArcLogoPainter extends CustomPainter {
+class _HealthFuelLogoPainter extends CustomPainter {
   final Color primary;
   final Color secondary;
   final bool isDark;
 
-  const _VitalArcLogoPainter({
+  const _HealthFuelLogoPainter({
     required this.primary,
     required this.secondary,
     required this.isDark,
@@ -647,80 +648,96 @@ class _VitalArcLogoPainter extends CustomPainter {
     final rect = Offset.zero & size;
     final w = size.width;
     final h = size.height;
-    final isMonochrome =
-        (primary.r - primary.g).abs() < 0.08 && (primary.g - primary.b).abs() < 0.08;
 
-    final bgColors = isMonochrome
-        ? (isDark
-            ? const [Color(0xFF2B2B2B), Color(0xFF171717)]
-            : const [Color(0xFF262626), Color(0xFF121212)])
-        : [
-            Color.lerp(primary, const Color(0xFF121212), 0.28)!,
-            primary,
-            secondary,
-          ];
-
+    // Deep obsidian-emerald badge matching Health Fuel brand icon
     final bgPaint = Paint()
-      ..shader = LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        colors: bgColors,
+      ..shader = const RadialGradient(
+        center: Alignment(0.0, -0.25),
+        radius: 1.05,
+        colors: [
+          Color(0xFF0E2418),
+          Color(0xFF07130C),
+          Color(0xFF040906),
+        ],
       ).createShader(rect);
     canvas.drawRect(rect, bgPaint);
 
-    // Subtle top specular highlight
-    final glowPaint = Paint()
-      ..shader = RadialGradient(
-        center: const Alignment(-0.5, -0.6),
-        radius: 0.9,
-        colors: [
-          Colors.white.withValues(alpha: 0.18),
-          Colors.white.withValues(alpha: 0.0),
-        ],
-      ).createShader(rect);
-    canvas.drawRect(rect, glowPaint);
-
-    // Mensura-inspired precision bowl/lens mark
-    final markPaint = Paint()
-      ..color = Colors.white
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = w * 0.105
-      ..strokeCap = StrokeCap.round;
-
-    final arcRect = Rect.fromCenter(
-      center: Offset(w * 0.46, h * 0.56),
-      width: w * 0.52,
-      height: h * 0.44,
-    );
-    canvas.drawArc(arcRect, 0.1, math.pi - 0.2, false, markPaint);
-
-    // Top measure bar inside mark
-    canvas.drawLine(
-      Offset(w * 0.29, h * 0.43),
-      Offset(w * 0.58, h * 0.43),
-      markPaint..strokeWidth = w * 0.095,
+    // Subtle warm-green glow behind mark
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..shader = RadialGradient(
+          center: const Alignment(0.05, -0.05),
+          radius: 0.72,
+          colors: [
+            const Color(0x2299F224),
+            const Color(0x00000000),
+          ],
+        ).createShader(rect),
     );
 
-    // 4-point AI sparkle star in top-right (Mensura signature)
-    final sx = w * 0.75;
-    final sy = h * 0.25;
-    final rOuter = w * 0.13;
-    final rInner = w * 0.036;
-    final star = Path()
-      ..moveTo(sx, sy - rOuter)
-      ..lineTo(sx + rInner, sy - rInner)
-      ..lineTo(sx + rOuter, sy)
-      ..lineTo(sx + rInner, sy + rInner)
-      ..lineTo(sx, sy + rOuter)
-      ..lineTo(sx - rInner, sy + rInner)
-      ..lineTo(sx - rOuter, sy)
-      ..lineTo(sx - rInner, sy - rInner)
+    // Left vibrant lime-to-emerald curved leaf
+    final leaf = Path()
+      ..moveTo(w * 0.41, h * 0.80)
+      ..cubicTo(w * 0.16, h * 0.68, w * 0.17, h * 0.34, w * 0.50, h * 0.25)
+      ..cubicTo(w * 0.46, h * 0.45, w * 0.39, h * 0.60, w * 0.41, h * 0.80)
       ..close();
-    canvas.drawPath(star, Paint()..color = Colors.white);
+    canvas.drawPath(
+      leaf,
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Color(0xFFC8FF00),
+            Color(0xFF56E01C),
+            Color(0xFF0A9E34),
+          ],
+        ).createShader(rect),
+    );
+
+    // Inner leaf vein cutout matching logo silhouette
+    final vein = Path()
+      ..moveTo(w * 0.36, h * 0.74)
+      ..quadraticBezierTo(w * 0.31, h * 0.53, w * 0.44, h * 0.35);
+    canvas.drawPath(
+      vein,
+      Paint()
+        ..color = const Color(0xFF07130C)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = w * 0.048
+        ..strokeCap = StrokeCap.round,
+    );
+
+    // Right yellow-to-orange flame with inner negative hook
+    final flameOuter = Path()
+      ..moveTo(w * 0.43, h * 0.80)
+      ..cubicTo(w * 0.62, h * 0.79, w * 0.84, h * 0.66, w * 0.82, h * 0.42)
+      ..cubicTo(w * 0.80, h * 0.33, w * 0.75, h * 0.28, w * 0.72, h * 0.26)
+      ..quadraticBezierTo(w * 0.71, h * 0.36, w * 0.66, h * 0.40)
+      ..cubicTo(w * 0.69, h * 0.27, w * 0.63, h * 0.14, w * 0.54, h * 0.10)
+      ..cubicTo(w * 0.57, h * 0.27, w * 0.45, h * 0.37, w * 0.41, h * 0.53)
+      ..quadraticBezierTo(w * 0.49, h * 0.42, w * 0.58, h * 0.41)
+      ..cubicTo(w * 0.67, h * 0.44, w * 0.69, h * 0.58, w * 0.59, h * 0.67)
+      ..quadraticBezierTo(w * 0.51, h * 0.74, w * 0.43, h * 0.80)
+      ..close();
+    canvas.drawPath(
+      flameOuter,
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Color(0xFFFFEA00),
+            Color(0xFFFF9500),
+            Color(0xFFFF3D00),
+          ],
+        ).createShader(rect),
+    );
   }
 
   @override
-  bool shouldRepaint(covariant _VitalArcLogoPainter oldDelegate) =>
+  bool shouldRepaint(covariant _HealthFuelLogoPainter oldDelegate) =>
       oldDelegate.primary != primary ||
       oldDelegate.secondary != secondary ||
       oldDelegate.isDark != isDark;
