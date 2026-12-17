@@ -764,3 +764,67 @@ test('GET /privacy, /account-deletion, and DELETE /api/v1/auth/account erase acc
   const meAfter = await req('GET', '/api/v1/auth/me', null, tempToken);
   assert.equal(meAfter.status, 404);
 });
+
+test('admin overview, foods, workouts, activity, request status, and user delete work', async () => {
+  const prevSecret = process.env.ADMIN_SECRET;
+  process.env.ADMIN_SECRET = 'admin_console_secret_123';
+  try {
+    const hdrs = { 'x-admin-secret': 'admin_console_secret_123', 'Content-Type': 'application/json' };
+
+    const overviewRes = await fetch(`${baseUrl}/api/v1/auth/admin/overview`, { headers: hdrs });
+    assert.equal(overviewRes.status, 200);
+    const overview = await overviewRes.json();
+    assert.ok(overview.counts.base_foods > 10000);
+    assert.ok(overview.counts.base_workouts > 1000);
+    assert.ok(Array.isArray(overview.recent.users));
+
+    const foodsRes = await fetch(`${baseUrl}/api/v1/auth/admin/foods?source=base&q=Parantha`, { headers: hdrs });
+    assert.equal(foodsRes.status, 200);
+    const foods = await foodsRes.json();
+    assert.ok(foods.items.length > 0);
+
+    const globalRes = await fetch(`${baseUrl}/api/v1/auth/admin/foods?source=global`, { headers: hdrs });
+    assert.equal(globalRes.status, 200);
+    const globalJson = await globalRes.json();
+    assert.ok(globalJson.summary.base_count > 10000);
+
+    const workoutsRes = await fetch(`${baseUrl}/api/v1/auth/admin/workouts?q=Running`, { headers: hdrs });
+    assert.equal(workoutsRes.status, 200);
+    const workouts = await workoutsRes.json();
+    assert.ok(workouts.items.length > 0);
+
+    const activityRes = await fetch(`${baseUrl}/api/v1/auth/admin/activity`, { headers: hdrs });
+    assert.equal(activityRes.status, 200);
+    const activity = await activityRes.json();
+    assert.ok(Array.isArray(activity.food_logs));
+
+    const reqListRes = await fetch(`${baseUrl}/api/v1/auth/admin/food-requests`, { headers: hdrs });
+    const reqList = await reqListRes.json();
+    const firstReqId = reqList.requests?.[0]?.id;
+    if (firstReqId) {
+      const patchRes = await fetch(`${baseUrl}/api/v1/auth/admin/food-requests/${firstReqId}`, {
+        method: 'PATCH',
+        headers: hdrs,
+        body: JSON.stringify({ status: 'added' }),
+      });
+      assert.equal(patchRes.status, 200);
+      const patched = await patchRes.json();
+      assert.equal(patched.request.status, 'added');
+    }
+
+    const extraUser = await req('POST', '/api/v1/auth/signup', {
+      name: 'Admin Remove',
+      email: 'adminremove@example.com',
+      password: 'password123',
+    });
+    assert.equal(extraUser.status, 201);
+    const delUserRes = await fetch(`${baseUrl}/api/v1/auth/admin/users/${extraUser.data.user.id}`, {
+      method: 'DELETE',
+      headers: hdrs,
+    });
+    assert.equal(delUserRes.status, 200);
+  } finally {
+    if (prevSecret === undefined) delete process.env.ADMIN_SECRET;
+    else process.env.ADMIN_SECRET = prevSecret;
+  }
+});

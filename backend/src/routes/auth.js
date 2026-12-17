@@ -2,7 +2,7 @@ const crypto = require('node:crypto');
 const express = require('express');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
-const { appDb, firestoreSync } = require('../db');
+const { appDb, foodsDb, firestoreSync } = require('../db');
 const config = require('../config');
 const { requireAuth } = require('../middleware/auth');
 const { calculateBmrAndBudget } = require('../services/nutrition');
@@ -458,44 +458,49 @@ router.put('/profile', requireAuth, async (req, res) => {
   return res.json({ user: sanitizeUser(updated) });
 });
 
+async function deleteUserAndSyncedData(userId) {
+  const current = appDb.prepare('SELECT * FROM users WHERE id = ?').get(userId);
+  if (!current) return null;
+
+  const { TABLES_IN_ORDER } = require('../firestoreSync');
+  const fsDeletes = [];
+  if (firestoreSync.isEnabled()) {
+    const userTables = TABLES_IN_ORDER.filter(
+      (t) => !['users', 'global_foods_cache', 'food_requests'].includes(t.table)
+    );
+    for (const spec of userTables) {
+      const rows = appDb.prepare(`SELECT * FROM ${spec.table} WHERE user_id = ?`).all(userId);
+      for (const r of rows) {
+        fsDeletes.push([spec.table, spec.docKey(r)]);
+      }
+    }
+    fsDeletes.push(['users', String(userId)]);
+  }
+
+  if (current.email) {
+    appDb
+      .prepare('DELETE FROM otp_codes WHERE lower(identifier) = lower(?)')
+      .run(current.email);
+  }
+  if (current.phone) {
+    appDb.prepare('DELETE FROM otp_codes WHERE identifier = ?').run(current.phone);
+  }
+  appDb.prepare('DELETE FROM users WHERE id = ?').run(userId);
+
+  if (fsDeletes.length > 0) {
+    await Promise.allSettled(
+      fsDeletes.map(([table, docId]) => firestoreSync.deleteDoc(table, docId))
+    );
+  }
+
+  return current;
+}
+
 router.delete('/account', requireAuth, async (req, res) => {
   try {
-    const userId = req.user.id;
-    const current = appDb.prepare('SELECT * FROM users WHERE id = ?').get(userId);
-    if (!current) return res.status(404).json({ error: 'User not found' });
-
-    const { TABLES_IN_ORDER } = require('../firestoreSync');
-    const fsDeletes = [];
-    if (firestoreSync.isEnabled()) {
-      const userTables = TABLES_IN_ORDER.filter(
-        (t) => !['users', 'global_foods_cache', 'food_requests'].includes(t.table)
-      );
-      for (const spec of userTables) {
-        const rows = appDb.prepare(`SELECT * FROM ${spec.table} WHERE user_id = ?`).all(userId);
-        for (const r of rows) {
-          fsDeletes.push([spec.table, spec.docKey(r)]);
-        }
-      }
-      fsDeletes.push(['users', String(userId)]);
-    }
-
-    if (current.email) {
-      appDb
-        .prepare('DELETE FROM otp_codes WHERE lower(identifier) = lower(?)')
-        .run(current.email);
-    }
-    if (current.phone) {
-      appDb.prepare('DELETE FROM otp_codes WHERE identifier = ?').run(current.phone);
-    }
-    appDb.prepare('DELETE FROM users WHERE id = ?').run(userId);
-
-    if (fsDeletes.length > 0) {
-      await Promise.allSettled(
-        fsDeletes.map(([table, docId]) => firestoreSync.deleteDoc(table, docId))
-      );
-    }
-
-    return res.json({ ok: true, deleted_user_id: userId });
+    const deleted = await deleteUserAndSyncedData(req.user.id);
+    if (!deleted) return res.status(404).json({ error: 'User not found' });
+    return res.json({ ok: true, deleted_user_id: req.user.id });
   } catch (err) {
     return res.status(500).json({ error: err.message });
   }
@@ -613,6 +618,302 @@ router.get('/admin/food-requests', requireAdminSecret, (_req, res) => {
     .prepare('SELECT * FROM food_requests ORDER BY id DESC LIMIT 200')
     .all();
   return res.json({ count: rows.length, requests: rows });
+});
+
+router.patch('/admin/food-requests/:id', requireAdminSecret, async (req, res) => {
+  const id = Number(req.params.id);
+  const status = String(req.body?.status || '').trim().toLowerCase();
+  if (!['pending', 'added', 'dismissed'].includes(status)) {
+    return res.status(400).json({ error: 'status must be pending, added, or dismissed' });
+  }
+  const existing = appDb.prepare('SELECT * FROM food_requests WHERE id = ?').get(id);
+  if (!existing) return res.status(404).json({ error: 'Request not found' });
+  appDb.prepare('UPDATE food_requests SET status = ? WHERE id = ?').run(status, id);
+  const updated = appDb.prepare('SELECT * FROM food_requests WHERE id = ?').get(id);
+  if (firestoreSync.isEnabled()) {
+    await firestoreSync.upsertDoc('food_requests', updated);
+  }
+  return res.json({ ok: true, request: updated });
+});
+
+router.delete('/admin/users/:id', requireAdminSecret, async (req, res) => {
+  try {
+    const userId = Number(req.params.id);
+    const deleted = await deleteUserAndSyncedData(userId);
+    if (!deleted) return res.status(404).json({ error: 'User not found' });
+    return res.json({ ok: true, deleted_user_id: userId });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+router.get('/admin/overview', requireAdminSecret, (_req, res) => {
+  const countApp = (sql) => appDb.prepare(sql).get()?.cnt || 0;
+  const countFoods = (sql) => foodsDb.prepare(sql).get()?.cnt || 0;
+  const fsStatus = firestoreSync.getStatus();
+
+  const counts = {
+    users: countApp('SELECT COUNT(*) AS cnt FROM users'),
+    onboarded_users: countApp('SELECT COUNT(*) AS cnt FROM users WHERE onboarding_completed = 1'),
+    food_logs: countApp('SELECT COUNT(*) AS cnt FROM food_logs'),
+    workout_logs: countApp('SELECT COUNT(*) AS cnt FROM workout_logs'),
+    custom_foods: countApp('SELECT COUNT(*) AS cnt FROM custom_foods'),
+    saved_meals: countApp('SELECT COUNT(*) AS cnt FROM my_meals'),
+    progress_photos: countApp('SELECT COUNT(*) AS cnt FROM progress_photos'),
+    water_logs: countApp('SELECT COUNT(*) AS cnt FROM water_logs'),
+    weight_logs: countApp('SELECT COUNT(*) AS cnt FROM weight_logs'),
+    sleep_logs: countApp('SELECT COUNT(*) AS cnt FROM sleep_logs'),
+    steps_logs: countApp('SELECT COUNT(*) AS cnt FROM steps_logs'),
+    fasting_sessions: countApp('SELECT COUNT(*) AS cnt FROM fasting_sessions'),
+    global_cached_foods: countApp('SELECT COUNT(*) AS cnt FROM global_foods_cache'),
+    food_requests_total: countApp('SELECT COUNT(*) AS cnt FROM food_requests'),
+    food_requests_pending: countApp("SELECT COUNT(*) AS cnt FROM food_requests WHERE status = 'pending'"),
+    base_foods: countFoods('SELECT COUNT(*) AS cnt FROM foods'),
+    base_workouts: countFoods('SELECT COUNT(*) AS cnt FROM workout_workoutdb'),
+  };
+
+  const recentUsers = appDb
+    .prepare(
+      `SELECT id, name, email, phone, goal_type, daily_calorie_budget, weight_kg, target_weight_kg, onboarding_completed, created_at
+       FROM users ORDER BY id DESC LIMIT 10`
+    )
+    .all();
+
+  const recentFoodLogs = appDb
+    .prepare(
+      `SELECT fl.id, fl.user_id, u.name AS user_name, u.email AS user_email,
+              fl.diary_date, fl.meal_type, fl.food_name, fl.measure_name, fl.quantity, fl.calories, fl.protein, fl.created_at
+       FROM food_logs fl
+       LEFT JOIN users u ON u.id = fl.user_id
+       ORDER BY fl.id DESC LIMIT 15`
+    )
+    .all();
+
+  const recentWorkoutLogs = appDb
+    .prepare(
+      `SELECT wl.id, wl.user_id, u.name AS user_name, u.email AS user_email,
+              wl.diary_date, wl.workout_name, wl.category, wl.duration_mins, wl.calories_burned, wl.created_at
+       FROM workout_logs wl
+       LEFT JOIN users u ON u.id = wl.user_id
+       ORDER BY wl.id DESC LIMIT 15`
+    )
+    .all();
+
+  const recentRequests = appDb
+    .prepare('SELECT * FROM food_requests ORDER BY id DESC LIMIT 10')
+    .all();
+
+  return res.json({
+    counts,
+    storage: {
+      mode: fsStatus.enabled ? 'firestore+sqlite' : 'sqlite',
+      firestore: fsStatus,
+    },
+    recent: {
+      users: recentUsers,
+      food_logs: recentFoodLogs,
+      workout_logs: recentWorkoutLogs,
+      food_requests: recentRequests,
+    },
+  });
+});
+
+router.get('/admin/foods', requireAdminSecret, (req, res) => {
+  const source = String(req.query.source || 'base').toLowerCase();
+  const q = String(req.query.q || '').trim();
+  const category = String(req.query.category || '').trim().toUpperCase();
+  const limit = Math.min(Math.max(Number(req.query.limit) || 40, 1), 100);
+  const offset = Math.max(Number(req.query.offset) || 0, 0);
+
+  const summary = {
+    base_count: foodsDb.prepare('SELECT COUNT(*) AS cnt FROM foods').get()?.cnt || 0,
+    global_count: appDb.prepare('SELECT COUNT(*) AS cnt FROM global_foods_cache').get()?.cnt || 0,
+    custom_count: appDb.prepare('SELECT COUNT(*) AS cnt FROM custom_foods').get()?.cnt || 0,
+  };
+
+  if (source === 'custom') {
+    const conds = [];
+    const params = [];
+    if (q) {
+      conds.push('lower(cf.food_name) LIKE lower(?)');
+      params.push(`%${q}%`);
+    }
+    if (category) {
+      conds.push('upper(cf.food_category) = ?');
+      params.push(category);
+    }
+    const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
+    const total = appDb.prepare(`SELECT COUNT(*) AS cnt FROM custom_foods cf ${where}`).get(...params)?.cnt || 0;
+    const items = appDb
+      .prepare(
+        `SELECT cf.*, u.name AS owner_name, u.email AS owner_email
+         FROM custom_foods cf
+         LEFT JOIN users u ON u.id = cf.user_id
+         ${where}
+         ORDER BY cf.id DESC LIMIT ? OFFSET ?`
+      )
+      .all(...params, limit, offset);
+    return res.json({ source: 'custom', total, limit, offset, summary, items });
+  }
+
+  if (source === 'global') {
+    const conds = [];
+    const params = [];
+    if (q) {
+      conds.push('(lower(food_name) LIKE lower(?) OR barcode LIKE ?)');
+      params.push(`%${q}%`, `%${q}%`);
+    }
+    if (category) {
+      conds.push('upper(food_category) = ?');
+      params.push(category);
+    }
+    const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
+    const total = appDb.prepare(`SELECT COUNT(*) AS cnt FROM global_foods_cache ${where}`).get(...params)?.cnt || 0;
+    const items = appDb
+      .prepare(
+        `SELECT fdc_id, food_name, food_category, barcode, calories, protein, fats, carbs, fibre,
+                measure_name, measure_weight, source, created_at
+         FROM global_foods_cache
+         ${where}
+         ORDER BY fdc_id DESC LIMIT ? OFFSET ?`
+      )
+      .all(...params, limit, offset);
+    return res.json({ source: 'global', total, limit, offset, summary, items });
+  }
+
+  const conds = [];
+  const params = [];
+  if (q) {
+    conds.push('lower(fn.food_name) LIKE lower(?)');
+    params.push(`%${q}%`);
+  }
+  if (category) {
+    conds.push('upper(f.food_category) = ?');
+    params.push(category);
+  }
+  const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
+  const total =
+    foodsDb
+      .prepare(
+        `SELECT COUNT(DISTINCT f._id) AS cnt
+         FROM foods f
+         JOIN foodnames_v2 fn ON fn.food_id = f._id
+         ${where}`
+      )
+      .get(...params)?.cnt || 0;
+
+  const items = foodsDb
+    .prepare(
+      `SELECT f._id AS food_id, MIN(fn.food_name) AS food_name, f.food_category, f.food_rank,
+              f.calories, f.protein, f.fats, f.carbs, f.fibre,
+              (SELECT m.measure_name FROM foodmeasuretoweightmaps m WHERE m.food_id = f._id ORDER BY m.measure_rank ASC LIMIT 1) AS measure_name,
+              (SELECT m.measure_weight FROM foodmeasuretoweightmaps m WHERE m.food_id = f._id ORDER BY m.measure_rank ASC LIMIT 1) AS measure_weight
+       FROM foods f
+       JOIN foodnames_v2 fn ON fn.food_id = f._id
+       ${where}
+       GROUP BY f._id
+       ORDER BY f.food_rank ASC, f._id ASC
+       LIMIT ? OFFSET ?`
+    )
+    .all(...params, limit, offset);
+
+  return res.json({ source: 'base', total, limit, offset, summary, items });
+});
+
+router.get('/admin/workouts', requireAdminSecret, (req, res) => {
+  const q = String(req.query.q || '').trim();
+  const category = String(req.query.category || '').trim();
+  const limit = Math.min(Math.max(Number(req.query.limit) || 40, 1), 100);
+  const offset = Math.max(Number(req.query.offset) || 0, 0);
+
+  const conds = [];
+  const params = [];
+  if (q) {
+    conds.push('(lower(name) LIKE lower(?) OR lower(activity_group) LIKE lower(?))');
+    params.push(`%${q}%`, `%${q}%`);
+  }
+  if (category) {
+    conds.push('lower(category) = lower(?)');
+    params.push(category);
+  }
+  const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
+  const total = foodsDb.prepare(`SELECT COUNT(*) AS cnt FROM workout_workoutdb ${where}`).get(...params)?.cnt || 0;
+  const items = foodsDb
+    .prepare(
+      `SELECT id, name, level, category, met, activity_group, distance_flag, reps_flag, description
+       FROM workout_workoutdb
+       ${where}
+       ORDER BY id ASC
+       LIMIT ? OFFSET ?`
+    )
+    .all(...params, limit, offset);
+  return res.json({ total, limit, offset, items });
+});
+
+router.get('/admin/activity', requireAdminSecret, (req, res) => {
+  const limit = Math.min(Math.max(Number(req.query.limit) || 40, 1), 100);
+  const includeImages = req.query.include_images === 'true';
+
+  const foodLogs = appDb
+    .prepare(
+      `SELECT fl.*, u.name AS user_name, u.email AS user_email
+       FROM food_logs fl LEFT JOIN users u ON u.id = fl.user_id
+       ORDER BY fl.id DESC LIMIT ?`
+    )
+    .all(limit);
+
+  const workoutLogs = appDb
+    .prepare(
+      `SELECT wl.*, u.name AS user_name, u.email AS user_email
+       FROM workout_logs wl LEFT JOIN users u ON u.id = wl.user_id
+       ORDER BY wl.id DESC LIMIT ?`
+    )
+    .all(limit);
+
+  const savedMeals = appDb
+    .prepare(
+      `SELECT m.*, u.name AS user_name, u.email AS user_email
+       FROM my_meals m LEFT JOIN users u ON u.id = m.user_id
+       ORDER BY m.id DESC LIMIT ?`
+    )
+    .all(limit);
+
+  const fastingSessions = appDb
+    .prepare(
+      `SELECT fs.*, u.name AS user_name, u.email AS user_email
+       FROM fasting_sessions fs LEFT JOIN users u ON u.id = fs.user_id
+       ORDER BY fs.id DESC LIMIT ?`
+    )
+    .all(limit);
+
+  const progressPhotos = appDb
+    .prepare(
+      `SELECT pp.id, pp.user_id, pp.diary_date, pp.weight_kg, pp.note, pp.created_at, pp.image_base64,
+              u.name AS user_name, u.email AS user_email
+       FROM progress_photos pp LEFT JOIN users u ON u.id = pp.user_id
+       ORDER BY pp.id DESC LIMIT 20`
+    )
+    .all()
+    .map((p) => ({
+      id: p.id,
+      user_id: p.user_id,
+      user_name: p.user_name,
+      user_email: p.user_email,
+      diary_date: p.diary_date,
+      weight_kg: p.weight_kg,
+      note: p.note,
+      created_at: p.created_at,
+      image_size_bytes: Buffer.byteLength(p.image_base64 || '', 'utf8'),
+      ...(includeImages ? { image_base64: p.image_base64 } : {}),
+    }));
+
+  return res.json({
+    food_logs: foodLogs,
+    workout_logs: workoutLogs,
+    saved_meals: savedMeals,
+    fasting_sessions: fastingSessions,
+    progress_photos: progressPhotos,
+  });
 });
 
 module.exports = router;

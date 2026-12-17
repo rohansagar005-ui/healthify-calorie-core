@@ -14,7 +14,11 @@ const app = express();
 // Start Firestore hydration eagerly when configured
 firestoreSync.ensureHydrated().catch(() => {});
 
-app.use(cors());
+app.use(cors({
+  origin: true,
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'x-admin-secret'],
+}));
 app.use(express.json({ limit: '15mb' }));
 app.use('/assets', express.static(path.join(__dirname, '..', 'public')));
 
