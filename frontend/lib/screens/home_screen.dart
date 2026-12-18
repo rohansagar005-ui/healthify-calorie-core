@@ -79,10 +79,22 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && _stepsInitialized) {
-      final todaySteps =
-          _selectedDate == _todayIso ? (_trackers?.steps ?? 0) : 0;
-      _stepController.onAppResumed(existingTodaySteps: todaySteps);
+    if (state == AppLifecycleState.resumed) {
+      if (_stepsInitialized) {
+        final todaySteps =
+            _selectedDate == _todayIso ? (_trackers?.steps ?? 0) : 0;
+        _stepController.onAppResumed(existingTodaySteps: todaySteps);
+      }
+      if (widget.api.isOffline) {
+        unawaited(_tryReconnectAndRefresh());
+      }
+    }
+  }
+
+  Future<void> _tryReconnectAndRefresh() async {
+    final backOnline = await widget.api.checkServerAndSync();
+    if (backOnline && mounted) {
+      await _loadData();
     }
   }
 
@@ -106,8 +118,38 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _loadData() async {
-    setState(() => _loadingDaily = true);
+    if (widget.api.hasLocalDatabase) {
+      try {
+        final localResults = await Future.wait([
+          widget.api.getDailyLog(_selectedDate, preferLocal: true),
+          widget.api.getTrackersDaily(_selectedDate, preferLocal: true),
+          widget.api.getWorkoutLogs(_selectedDate, preferLocal: true),
+          widget.api.getHistory(days: 14, preferLocal: true),
+          widget.api.getStreaks(preferLocal: true).catchError((_) => const StreakSummary()),
+        ]);
+        if (mounted) {
+          setState(() {
+            _summary = localResults[0] as DailySummary;
+            _trackers = localResults[1] as TrackerDailyState;
+            if (_selectedDate == _todayIso) {
+              _todaySummary = _summary;
+              _todayTrackers = _trackers;
+            }
+            _workoutLogs = localResults[2] as List<WorkoutLogEntry>;
+            _history = localResults[3] as List<HistoryDay>;
+            _streaks = localResults[4] as StreakSummary;
+          });
+        }
+      } catch (_) {}
+    }
+
+    if (mounted) {
+      setState(() => _loadingDaily = _summary == null);
+    }
     try {
+      if (widget.api.isOffline) {
+        await widget.api.checkServerAndSync();
+      }
       final results = await Future.wait([
         widget.api.getDailyLog(_selectedDate),
         widget.api.getTrackersDaily(_selectedDate),
@@ -127,6 +169,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         _history = results[3] as List<HistoryDay>;
         _streaks = results[4] as StreakSummary;
       });
+      if (!widget.api.isOffline) {
+        unawaited(widget.api.syncOnlineToOffline());
+      }
     } catch (_) {
     } finally {
       if (mounted) {
@@ -340,6 +385,46 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               ],
             ),
             actions: [
+              if (widget.api.isOffline)
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: InkWell(
+                    onTap: _tryReconnectAndRefresh,
+                    borderRadius: BorderRadius.circular(20),
+                    child: Tooltip(
+                      message: 'Using offline database. Tap to sync when online.',
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: cs.secondaryContainer,
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.cloud_off_rounded,
+                              size: 13,
+                              color: cs.onSecondaryContainer,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              'Offline',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: cs.onSecondaryContainer,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
               Padding(
                 padding: const EdgeInsets.only(right: 12),
                 child: InkWell(

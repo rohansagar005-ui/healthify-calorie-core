@@ -86,7 +86,7 @@ void main() {
     expect(find.text('Health Fuel'), findsOneWidget);
     expect(find.text('Login'), findsOneWidget);
     expect(find.text('Sign Up'), findsOneWidget);
-    expect(find.text('Continue Without Account (Offline)'), findsOneWidget);
+    expect(find.text('Continue Without Account (Offline)'), findsNothing);
     expect(find.text('OTP'), findsNothing);
     expect(find.textContaining('Server:'), findsNothing);
   });
@@ -1463,5 +1463,51 @@ void main() {
 
     expect(deleteCalled, isTrue);
     expect(loggedOut, isTrue);
+  });
+
+  testWidgets('loads cached last-online user when offline on launch instead of returning to AuthScreen', (tester) async {
+    SharedPreferences.setMockInitialValues({
+      'access_token': 'online-jwt-token',
+      'refresh_token': 'online-refresh-token',
+      'cached_user_id': 42,
+      'cached_user_json': jsonEncode({
+        'id': 42,
+        'name': 'Offline Cached User',
+        'email': 'cached@example.com',
+        'gender': 'male',
+        'age': 29,
+        'height_cm': 176,
+        'weight_kg': 72,
+        'target_weight_kg': 68,
+        'activity_level': 'moderate',
+        'goal_type': 'lose',
+        'bmr': 1700,
+        'tdee': 2600,
+        'daily_calorie_budget': 2100,
+        'protein_budget_g': 110,
+        'carbs_budget_g': 250,
+        'fats_budget_g': 70,
+        'fibre_budget_g': 30,
+        'water_goal_ml': 2500,
+        'steps_goal': 8000,
+        'sleep_goal_hours': 8,
+        'onboarding_completed': true,
+        'meal_budgets': [],
+      }),
+    });
+
+    final offlineApi = ApiClient(
+      client: MockClient((req) async {
+        throw Exception('No internet connection');
+      }),
+    );
+
+    await tester.pumpWidget(HealthifyCalorieApp(apiClient: offlineApi));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    expect(find.text('Continue Without Account (Offline)'), findsNothing);
+    expect(find.text('Sign In'), findsNothing);
+    expect(offlineApi.isAuthenticated, isTrue);
   });
 }

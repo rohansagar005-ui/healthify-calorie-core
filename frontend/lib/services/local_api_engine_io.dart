@@ -231,7 +231,7 @@ class LocalApiEngine {
     final appPath = p.join(dbDir, 'healthify_app.db');
     _appDb = await openDatabase(
       appPath,
-      version: 2,
+      version: 3,
       onCreate: (db, _) async {
         await _createSchema(db);
       },
@@ -240,7 +240,6 @@ class LocalApiEngine {
       },
     );
     await _ensureExtraColumns(_appDb!);
-    await _seedDemoAccountIfEmpty(_appDb!);
     _initialized = true;
   }
 
@@ -441,6 +440,38 @@ class LocalApiEngine {
         note TEXT DEFAULT '',
         created_at TEXT NOT NULL DEFAULT (datetime('now'))
       )''',
+      '''CREATE TABLE IF NOT EXISTS local_state (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      )''',
+      '''CREATE TABLE IF NOT EXISTS food_history_cache (
+        user_id INTEGER NOT NULL,
+        diary_date TEXT NOT NULL,
+        calories REAL NOT NULL DEFAULT 0,
+        protein REAL NOT NULL DEFAULT 0,
+        fats REAL NOT NULL DEFAULT 0,
+        carbs REAL NOT NULL DEFAULT 0,
+        fibre REAL NOT NULL DEFAULT 0,
+        entry_count INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (user_id, diary_date)
+      )''',
+      '''CREATE TABLE IF NOT EXISTS endpoint_cache (
+        user_id INTEGER NOT NULL,
+        cache_key TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+        PRIMARY KEY (user_id, cache_key)
+      )''',
+      '''CREATE TABLE IF NOT EXISTS pending_sync_ops (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL,
+        method TEXT NOT NULL,
+        path TEXT NOT NULL,
+        body_json TEXT NOT NULL,
+        local_id INTEGER,
+        entity_type TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      )''',
     ];
     for (final sql in statements) {
       await db.execute(sql);
@@ -477,40 +508,25 @@ class LocalApiEngine {
     ]);
   }
 
-  Future<void> _seedDemoAccountIfEmpty(Database db) async {
-    final rows = await db.rawQuery('SELECT COUNT(*) AS cnt FROM users');
-    final cnt = _num(rows.first['cnt']).toInt();
-    if (cnt > 0) return;
+  Future<String?> _getLocalState(String key) async {
+    final rows = await _appDb!.query('local_state', where: 'key = ?', whereArgs: [key], limit: 1);
+    return rows.isNotEmpty ? rows.first['value']?.toString() : null;
+  }
 
-    final b = _calcBudget(
-      gender: 'male',
-      age: 28,
-      heightCm: 172,
-      weightKg: 70,
-      activityLevel: 'moderate',
-      goalType: 'lose',
+  Future<void> _setLocalState(String key, String value) async {
+    await _appDb!.insert(
+      'local_state',
+      {'key': key, 'value': value},
+      conflictAlgorithm: ConflictAlgorithm.replace,
     );
-    final id = await db.insert('users', {
-      'name': 'Demo User',
-      'email': 'demo@healthifycore.local',
-      'password_hash': _hashPassword('password123'),
-      'gender': 'male',
-      'age': 28,
-      'height_cm': 172,
-      'weight_kg': 70,
-      'target_weight_kg': 65,
-      'activity_level': 'moderate',
-      'goal_type': 'lose',
-      'bmr': b['bmr'],
-      'tdee': b['tdee'],
-      'daily_calorie_budget': b['dailyCalorieBudget'],
-      'protein_budget_g': b['proteinBudgetG'],
-      'carbs_budget_g': b['carbsBudgetG'],
-      'fats_budget_g': b['fatsBudgetG'],
-      'fibre_budget_g': b['fibreBudgetG'],
-      'onboarding_completed': 1,
-    });
-    await _upsertMealBudgets(db, id, b['mealBudgets'] as List<Map<String, dynamic>>);
+  }
+
+  Future<int> _nextLocalId() async {
+    final raw = await _getLocalState('next_local_id');
+    final curr = int.tryParse(raw ?? '') ?? -1;
+    final next = curr <= -1 ? curr : -1;
+    await _setLocalState('next_local_id', '${next - 1}');
+    return next;
   }
 
   static double _round2(dynamic n) => ((_num(n) * 100).round()) / 100.0;
@@ -766,14 +782,26 @@ class LocalApiEngine {
   }
 
   Future<Map<String, dynamic>> _requireUser(String? token) async {
-    if (token == null || !token.startsWith('local:')) {
-      throw const LocalApiException(401, 'Not signed in locally');
+    int userId = 0;
+    if (token != null && token.startsWith('local:')) {
+      final parts = token.split(':');
+      userId = int.tryParse(parts.length >= 2 ? parts[1] : '') ?? 0;
+    } else {
+      final activeRaw = await _getLocalState('active_user_id');
+      userId = int.tryParse(activeRaw ?? '') ?? 0;
     }
-    final parts = token.split(':');
-    final userId = int.tryParse(parts.length >= 2 ? parts[1] : '') ?? 0;
-    final rows = await _appDb!.query('users', where: 'id = ?', whereArgs: [userId], limit: 1);
-    if (rows.isEmpty) throw const LocalApiException(401, 'User session invalid');
-    return rows.first;
+    if (userId > 0) {
+      final rows = await _appDb!.query('users', where: 'id = ?', whereArgs: [userId], limit: 1);
+      if (rows.isNotEmpty) return rows.first;
+    }
+    final fallback = await _appDb!.query(
+      'users',
+      where: "email IS NULL OR email != 'demo@healthifycore.local'",
+      orderBy: 'updated_at DESC',
+      limit: 1,
+    );
+    if (fallback.isNotEmpty) return fallback.first;
+    throw const LocalApiException(401, 'Not signed in locally');
   }
 
   Future<Map<String, dynamic>> _sanitizeUser(Map<String, dynamic> row) async {
@@ -850,8 +878,7 @@ class LocalApiEngine {
       return _updateProfile(user, reqBody);
     }
     if (method == 'DELETE' && path == '/api/v1/auth/account') {
-      await _appDb!.delete('users', where: 'id = ?', whereArgs: [userId]);
-      await _seedDemoAccountIfEmpty(_appDb!);
+      await deleteCachedUserData(userId);
       return {'ok': true, 'deleted_user_id': userId};
     }
 
@@ -867,10 +894,14 @@ class LocalApiEngine {
       );
     }
     if (method == 'GET' && path == '/api/v1/foods/diet-plan') {
+      final cached = await _getEndpointCache(userId, 'diet_plan');
+      if (cached != null) return cached;
       return _getDietPlan(user);
     }
     if (method == 'GET' && path.startsWith('/api/v1/foods/barcode/')) {
-      final code = path.split('/').last;
+      final code = path.split('/').last.replaceAll(RegExp(r'[^0-9A-Za-z]'), '').trim();
+      final cached = await _getEndpointCache(userId, 'barcode:$code');
+      if (cached != null) return cached;
       return _lookupBarcode(userId, code);
     }
     if (method == 'POST' && path == '/api/v1/foods/snap-analyze') {
@@ -896,16 +927,24 @@ class LocalApiEngine {
     }
     if (method == 'DELETE' && path.startsWith('/api/v1/foodlog/')) {
       final id = int.tryParse(path.split('/').last) ?? 0;
+      final existing = await _appDb!.query('food_logs', where: 'id = ? AND user_id = ?', whereArgs: [id, userId], limit: 1);
       await _appDb!.delete('food_logs', where: 'id = ? AND user_id = ?', whereArgs: [id, userId]);
+      if (existing.isNotEmpty) {
+        await _refreshHistoryCacheForDate(userId, (existing.first['diary_date'] ?? _todayIso()).toString());
+      }
       return {'ok': true};
     }
 
     // Workouts
     if (method == 'GET' && path == '/api/v1/workouts/yoga-guidelines') {
+      final cached = await _getEndpointCache(userId, 'yoga_guidelines');
+      if (cached != null) return cached;
       _yogaCache ??= jsonDecode(await rootBundle.loadString('assets/data/yoga_guidelines.json')) as List<dynamic>;
       return {'items': _yogaCache};
     }
     if (method == 'GET' && path == '/api/v1/workouts/splits') {
+      final cached = await _getEndpointCache(userId, 'workout_splits');
+      if (cached != null) return cached;
       return _getSplits(user);
     }
     if (method == 'POST' && path.startsWith('/api/v1/workouts/splits/') && path.endsWith('/log')) {
@@ -1518,7 +1557,9 @@ class LocalApiEngine {
     if (name.isEmpty || b['calories_per_100g'] == null) {
       throw const LocalApiException(400, 'food_name and calories_per_100g are required');
     }
-    final id = await _appDb!.insert('custom_foods', {
+    final localId = await _nextLocalId();
+    await _appDb!.insert('custom_foods', {
+      'id': localId,
       'user_id': userId,
       'food_name': name,
       'calories': _num(b['calories_per_100g']),
@@ -1529,7 +1570,7 @@ class LocalApiEngine {
       'measure_name': (b['measure_name'] ?? 'serve').toString().trim(),
       'measure_weight': _num(b['measure_weight'], 100) > 0 ? _num(b['measure_weight'], 100) : 100,
     });
-    final row = (await _appDb!.query('custom_foods', where: 'id = ?', whereArgs: [id], limit: 1)).first;
+    final row = (await _appDb!.query('custom_foods', where: 'id = ?', whereArgs: [localId], limit: 1)).first;
     return {'food': _formatCustomFood(row)};
   }
 
@@ -1681,8 +1722,43 @@ class LocalApiEngine {
     };
   }
 
-  Future<Map<String, dynamic>> _getHistory(int userId, int days) async {
+  Future<void> _refreshHistoryCacheForDate(int userId, String date) async {
+    final d = date.substring(0, 10);
     final rows = await _appDb!.rawQuery(
+      '''SELECT ROUND(COALESCE(SUM(calories), 0), 2) AS calories,
+                ROUND(COALESCE(SUM(protein), 0), 2) AS protein,
+                ROUND(COALESCE(SUM(fats), 0), 2) AS fats,
+                ROUND(COALESCE(SUM(carbs), 0), 2) AS carbs,
+                ROUND(COALESCE(SUM(fibre), 0), 2) AS fibre,
+                COUNT(*) AS entry_count
+         FROM food_logs WHERE user_id = ? AND diary_date = ?''',
+      [userId, d],
+    );
+    final r = rows.first;
+    final cnt = _num(r['entry_count']).toInt();
+    if (cnt <= 0) {
+      await _appDb!.delete('food_history_cache', where: 'user_id = ? AND diary_date = ?', whereArgs: [userId, d]);
+    } else {
+      await _appDb!.insert(
+        'food_history_cache',
+        {
+          'user_id': userId,
+          'diary_date': d,
+          'calories': _num(r['calories']),
+          'protein': _num(r['protein']),
+          'fats': _num(r['fats']),
+          'carbs': _num(r['carbs']),
+          'fibre': _num(r['fibre']),
+          'entry_count': cnt,
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    }
+  }
+
+  Future<Map<String, dynamic>> _getHistory(int userId, int days) async {
+    final maxDays = days.clamp(1, 30);
+    final liveRows = await _appDb!.rawQuery(
       '''SELECT diary_date,
                 ROUND(SUM(calories), 2) AS calories,
                 ROUND(SUM(protein), 2) AS protein,
@@ -1691,17 +1767,33 @@ class LocalApiEngine {
                 ROUND(SUM(fibre), 2) AS fibre,
                 COUNT(*) AS entry_count
          FROM food_logs WHERE user_id = ?
-         GROUP BY diary_date ORDER BY diary_date DESC LIMIT ?''',
-      [userId, days.clamp(1, 30)],
+         GROUP BY diary_date''',
+      [userId],
     );
-    return {'days': days, 'history': rows};
+    final cachedRows = await _appDb!.query(
+      'food_history_cache',
+      where: 'user_id = ? AND entry_count > 0',
+      whereArgs: [userId],
+    );
+    final byDate = <String, Map<String, dynamic>>{};
+    for (final r in cachedRows) {
+      final d = (r['diary_date'] ?? '').toString();
+      if (d.isNotEmpty) byDate[d] = Map<String, dynamic>.from(r);
+    }
+    for (final r in liveRows) {
+      final d = (r['diary_date'] ?? '').toString();
+      if (d.isNotEmpty) byDate[d] = Map<String, dynamic>.from(r);
+    }
+    final merged = byDate.values.toList()
+      ..sort((a, b) => (b['diary_date'] ?? '').toString().compareTo((a['diary_date'] ?? '').toString()));
+    return {'days': days, 'history': merged.take(maxDays).toList()};
   }
 
   Future<Map<String, dynamic>> _logFood(int userId, Map<String, dynamic> b) async {
-    final foodId = _num(b['food_id'], -1).toInt();
+    final foodId = _num(b['food_id'], 0).toInt();
     final qty = _num(b['quantity'], 1);
     final isCustom = b['is_custom_food'] == true;
-    if (foodId < 0 || qty <= 0) throw const LocalApiException(400, 'food_id and positive quantity required');
+    if (foodId == 0 || qty <= 0) throw const LocalApiException(400, 'food_id and positive quantity required');
 
     final resolved = await _lookupFoodAndMeasure(
       userId: userId,
@@ -1716,10 +1808,13 @@ class LocalApiEngine {
     final mt = _resolveMeal(b['meal_type']);
     final nutr = _calcFoodNutrition(resolved['foodRow'] as Map<String, dynamic>, qty, _num(resolved['measureWeight']));
     final m = nutr['micros'] as Map<String, dynamic>;
+    final diaryDate = (b['diary_date'] ?? _todayIso()).toString().substring(0, 10);
+    final localId = await _nextLocalId();
 
-    final id = await _appDb!.insert('food_logs', {
+    await _appDb!.insert('food_logs', {
+      'id': localId,
       'user_id': userId,
-      'diary_date': (b['diary_date'] ?? _todayIso()).toString().substring(0, 10),
+      'diary_date': diaryDate,
       'meal_type': mt.mealType,
       'meal_type_int': mt.mealTypeInt,
       'food_id': foodId,
@@ -1736,7 +1831,8 @@ class LocalApiEngine {
       'fibre': nutr['fibre'],
       for (final k in _microTargets.keys) k: m[k],
     });
-    final row = (await _appDb!.query('food_logs', where: 'id = ?', whereArgs: [id], limit: 1)).first;
+    await _refreshHistoryCacheForDate(userId, diaryDate);
+    final row = (await _appDb!.query('food_logs', where: 'id = ?', whereArgs: [localId], limit: 1)).first;
     return {'entry': row};
   }
 
@@ -1756,26 +1852,45 @@ class LocalApiEngine {
       measureWeightOverride: _num(existing['measure_weight']),
       measureNameOverride: existing['measure_name']?.toString(),
     );
-    if (resolved == null) throw const LocalApiException(404, 'Food missing');
 
-    final nutr = _calcFoodNutrition(resolved['foodRow'] as Map<String, dynamic>, qty, _num(resolved['measureWeight']));
-    final m = nutr['micros'] as Map<String, dynamic>;
+    late double newCal, newP, newF, newC, newFib;
+    late Map<String, dynamic> newMicros;
+    if (resolved != null) {
+      final nutr = _calcFoodNutrition(resolved['foodRow'] as Map<String, dynamic>, qty, _num(resolved['measureWeight']));
+      newCal = _num(nutr['calories']);
+      newP = _num(nutr['protein']);
+      newF = _num(nutr['fats']);
+      newC = _num(nutr['carbs']);
+      newFib = _num(nutr['fibre']);
+      newMicros = nutr['micros'] as Map<String, dynamic>;
+    } else {
+      final oldQty = _num(existing['quantity'], 1);
+      final ratio = oldQty > 0 ? qty / oldQty : 1.0;
+      newCal = _round2(_num(existing['calories']) * ratio);
+      newP = _round2(_num(existing['protein']) * ratio);
+      newF = _round2(_num(existing['fats']) * ratio);
+      newC = _round2(_num(existing['carbs']) * ratio);
+      newFib = _round2(_num(existing['fibre']) * ratio);
+      newMicros = {for (final k in _microTargets.keys) k: _round2(_num(existing[k]) * ratio)};
+    }
+
     await _appDb!.update(
       'food_logs',
       {
         'meal_type': mt.mealType,
         'meal_type_int': mt.mealTypeInt,
         'quantity': qty,
-        'calories': nutr['calories'],
-        'protein': nutr['protein'],
-        'fats': nutr['fats'],
-        'carbs': nutr['carbs'],
-        'fibre': nutr['fibre'],
-        for (final k in _microTargets.keys) k: m[k],
+        'calories': newCal,
+        'protein': newP,
+        'fats': newF,
+        'carbs': newC,
+        'fibre': newFib,
+        for (final k in _microTargets.keys) k: newMicros[k],
       },
       where: 'id = ? AND user_id = ?',
       whereArgs: [id, userId],
     );
+    await _refreshHistoryCacheForDate(userId, (existing['diary_date'] ?? _todayIso()).toString());
     final updated = (await _appDb!.query('food_logs', where: 'id = ?', whereArgs: [id], limit: 1)).first;
     return {'entry': updated};
   }
@@ -1910,7 +2025,9 @@ class LocalApiEngine {
         reps: totalReps,
         burnMapPerMin: burnMap,
       );
+      final localId = await _nextLocalId();
       await _appDb!.insert('workout_logs', {
+        'id': localId,
         'user_id': userId,
         'diary_date': date,
         'workout_id': w['id'],
@@ -2012,7 +2129,9 @@ class LocalApiEngine {
       reps: _num(b['reps']).toInt(),
       burnMapPerMin: burnMap,
     );
-    final id = await _appDb!.insert('workout_logs', {
+    final localId = await _nextLocalId();
+    await _appDb!.insert('workout_logs', {
+      'id': localId,
       'user_id': user['id'],
       'diary_date': (b['diary_date'] ?? _todayIso()).toString().substring(0, 10),
       'workout_id': wid,
@@ -2025,7 +2144,7 @@ class LocalApiEngine {
       'met': calc['met'],
       'calories_burned': calc['caloriesBurned'],
     });
-    final row = (await _appDb!.query('workout_logs', where: 'id = ?', whereArgs: [id], limit: 1)).first;
+    final row = (await _appDb!.query('workout_logs', where: 'id = ?', whereArgs: [localId], limit: 1)).first;
     return {'entry': row};
   }
 
@@ -2069,7 +2188,9 @@ class LocalApiEngine {
       });
     }
     final mt = _resolveMeal(b['meal_type'] ?? 'L');
-    final id = await _appDb!.insert('my_meals', {
+    final localId = await _nextLocalId();
+    await _appDb!.insert('my_meals', {
+      'id': localId,
       'user_id': userId,
       'name': name,
       'meal_type': mt.mealType,
@@ -2080,7 +2201,7 @@ class LocalApiEngine {
       'total_carbs': _round2(tC),
       'total_fibre': _round2(tFib),
     });
-    final row = Map<String, dynamic>.from((await _appDb!.query('my_meals', where: 'id = ?', whereArgs: [id], limit: 1)).first);
+    final row = Map<String, dynamic>.from((await _appDb!.query('my_meals', where: 'id = ?', whereArgs: [localId], limit: 1)).first);
     row['items'] = resolvedList;
     return {'meal': row};
   }
@@ -2095,7 +2216,9 @@ class LocalApiEngine {
     for (final raw in items) {
       final it = raw as Map<String, dynamic>;
       final micro = (it['micros'] as Map<String, dynamic>?) ?? {};
+      final localId = await _nextLocalId();
       await _appDb!.insert('food_logs', {
+        'id': localId,
         'user_id': userId,
         'diary_date': d,
         'meal_type': mt.mealType,
@@ -2115,6 +2238,7 @@ class LocalApiEngine {
         for (final k in _microTargets.keys) k: _num(micro[k]),
       });
     }
+    await _refreshHistoryCacheForDate(userId, d);
     return {'ok': true, 'logged_count': items.length};
   }
 
@@ -2244,7 +2368,9 @@ class LocalApiEngine {
     final start = DateTime.now();
     final end = start.add(Duration(hours: fh));
     await _appDb!.update('fasting_sessions', {'is_active': 0, 'ended_at': start.toIso8601String()}, where: 'user_id = ? AND is_active = 1', whereArgs: [userId]);
-    final id = await _appDb!.insert('fasting_sessions', {
+    final localId = await _nextLocalId();
+    await _appDb!.insert('fasting_sessions', {
+      'id': localId,
       'user_id': userId,
       'plan_name': plan,
       'fasting_hours': fh,
@@ -2253,7 +2379,7 @@ class LocalApiEngine {
       'target_end_at': end.toIso8601String(),
       'is_active': 1,
     });
-    final row = (await _appDb!.query('fasting_sessions', where: 'id = ?', whereArgs: [id], limit: 1)).first;
+    final row = (await _appDb!.query('fasting_sessions', where: 'id = ?', whereArgs: [localId], limit: 1)).first;
     return {'session': row};
   }
 
@@ -2367,20 +2493,27 @@ class LocalApiEngine {
   Future<Map<String, dynamic>> _addProgressPhoto(int userId, Map<String, dynamic> b) async {
     final img = (b['image_base64'] ?? '').toString();
     if (img.length < 16) throw const LocalApiException(400, 'Photo required');
-    final id = await _appDb!.insert('progress_photos', {
+    final localId = await _nextLocalId();
+    await _appDb!.insert('progress_photos', {
+      'id': localId,
       'user_id': userId,
       'diary_date': (b['diary_date'] ?? _todayIso()).toString().substring(0, 10),
       'image_base64': img,
       'weight_kg': b['weight_kg'] != null ? _num(b['weight_kg']) : null,
       'note': (b['note'] ?? '').toString().trim(),
     });
-    final row = (await _appDb!.query('progress_photos', where: 'id = ?', whereArgs: [id], limit: 1)).first;
+    final row = (await _appDb!.query('progress_photos', where: 'id = ?', whereArgs: [localId], limit: 1)).first;
     return {'photo': row};
   }
 
   Future<Map<String, dynamic>> _getStreaks(int userId) async {
     final foodDays = await _appDb!.rawQuery('SELECT DISTINCT diary_date FROM food_logs WHERE user_id = ?', [userId]);
-    final dateSet = foodDays.map((r) => (r['diary_date'] ?? '').toString()).toSet();
+    final histDays = await _appDb!.rawQuery('SELECT diary_date FROM food_history_cache WHERE user_id = ? AND entry_count > 0', [userId]);
+    final dateSet = <String>{
+      ...foodDays.map((r) => (r['diary_date'] ?? '').toString()),
+      ...histDays.map((r) => (r['diary_date'] ?? '').toString()),
+    }..removeWhere((d) => d.isEmpty);
+
     var streak = 0;
     var cursor = DateTime.now();
     for (var i = 0; i < 60; i++) {
@@ -2395,23 +2528,604 @@ class LocalApiEngine {
     final waterRows = await _appDb!.rawQuery('SELECT COUNT(*) AS cnt FROM water_logs WHERE user_id = ? AND amount_ml >= goal_ml', [userId]);
     final workoutRows = await _appDb!.rawQuery('SELECT COUNT(*) AS cnt FROM workout_logs WHERE user_id = ?', [userId]);
     final photoRows = await _appDb!.rawQuery('SELECT COUNT(*) AS cnt FROM progress_photos WHERE user_id = ?', [userId]);
-    final waterCnt = _num(waterRows.first['cnt']).toInt();
-    final workoutCnt = _num(workoutRows.first['cnt']).toInt();
-    final photoCnt = _num(photoRows.first['cnt']).toInt();
+    final cached = await _getEndpointCache(userId, 'streaks');
+    final cStreak = _num(cached?['current_streak_days']).toInt();
+    final cLogged = _num(cached?['total_logged_days']).toInt();
+    final cWater = _num(cached?['water_goal_days']).toInt();
+    final cWorkouts = _num(cached?['workouts_completed']).toInt();
+    final cPhotos = _num(cached?['progress_photos_count']).toInt();
+
+    final finalStreak = math.max(streak, cStreak);
+    final totalLogged = math.max(dateSet.length, cLogged);
+    final waterCnt = math.max(_num(waterRows.first['cnt']).toInt(), cWater);
+    final workoutCnt = math.max(_num(workoutRows.first['cnt']).toInt(), cWorkouts);
+    final photoCnt = math.max(_num(photoRows.first['cnt']).toInt(), cPhotos);
 
     return {
-      'current_streak_days': streak,
-      'total_logged_days': dateSet.length,
+      'current_streak_days': finalStreak,
+      'total_logged_days': totalLogged,
       'water_goal_days': waterCnt,
       'workouts_completed': workoutCnt,
       'progress_photos_count': photoCnt,
       'badges': [
-        {'key': 'first_bite', 'title': 'First Bite', 'unlocked': dateSet.isNotEmpty},
-        {'key': 'streak_7', 'title': '7-Day Streak', 'unlocked': streak >= 7},
+        {'key': 'first_bite', 'title': 'First Bite', 'unlocked': totalLogged >= 1},
+        {'key': 'streak_7', 'title': '7-Day Streak', 'unlocked': finalStreak >= 7},
         {'key': 'hydration_hero', 'title': 'Hydration Hero', 'unlocked': waterCnt >= 1},
         {'key': 'workout_warrior', 'title': 'Iron Consistency', 'unlocked': workoutCnt >= 3},
         {'key': 'transformation', 'title': 'Progress Snap', 'unlocked': photoCnt >= 1},
       ],
     };
+  }
+
+  // --- Offline Database Synchronization & Cache Helpers ---
+
+  Future<Map<String, dynamic>?> _getEndpointCache(int userId, String key) async {
+    final rows = await _appDb!.query(
+      'endpoint_cache',
+      where: 'user_id = ? AND cache_key = ?',
+      whereArgs: [userId, key],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    try {
+      final decoded = jsonDecode((rows.first['payload_json'] ?? '{}').toString());
+      return decoded is Map<String, dynamic> ? decoded : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> saveEndpointCache(int userId, String key, Map<String, dynamic> payload) async {
+    await init();
+    await _appDb!.insert(
+      'endpoint_cache',
+      {
+        'user_id': userId,
+        'cache_key': key,
+        'payload_json': jsonEncode(payload),
+        'updated_at': DateTime.now().toIso8601String(),
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<void> saveUserFromServer(Map<String, dynamic> userJson) async {
+    await init();
+    final userId = _num(userJson['id']).toInt();
+    if (userId <= 0) return;
+    final values = <String, dynamic>{
+      'id': userId,
+      'name': (userJson['name'] ?? 'User').toString(),
+      'email': userJson['email']?.toString(),
+      'phone': userJson['phone']?.toString(),
+      'gender': (userJson['gender'] ?? 'male').toString(),
+      'age': _num(userJson['age'], 28).toInt(),
+      'height_cm': _num(userJson['height_cm'], 170),
+      'weight_kg': _num(userJson['weight_kg'], 70),
+      'target_weight_kg': _num(userJson['target_weight_kg'], 65),
+      'activity_level': (userJson['activity_level'] ?? 'moderate').toString(),
+      'goal_type': (userJson['goal_type'] ?? 'maintain').toString(),
+      'bmr': _num(userJson['bmr'], 1650),
+      'tdee': _num(userJson['tdee'], 2550),
+      'daily_calorie_budget': _num(userJson['daily_calorie_budget'], 2000).toInt(),
+      'protein_budget_g': _num(userJson['protein_budget_g'], 100),
+      'carbs_budget_g': _num(userJson['carbs_budget_g'], 250),
+      'fats_budget_g': _num(userJson['fats_budget_g'], 67),
+      'fibre_budget_g': _num(userJson['fibre_budget_g'], 28),
+      'water_goal_ml': _num(userJson['water_goal_ml'], 2500).toInt(),
+      'steps_goal': _num(userJson['steps_goal'], 8000).toInt(),
+      'sleep_goal_hours': _num(userJson['sleep_goal_hours'], 8.0),
+      'onboarding_completed': userJson['onboarding_completed'] == false ? 0 : 1,
+      'updated_at': DateTime.now().toIso8601String(),
+    };
+    await _appDb!.transaction((txn) async {
+      final existing = await txn.query('users', where: 'id = ?', whereArgs: [userId], limit: 1);
+      if (existing.isEmpty) {
+        if (values['email'] != null) {
+          await txn.delete('users', where: 'lower(email) = lower(?) AND id != ?', whereArgs: [values['email'], userId]);
+        }
+        await txn.insert('users', values);
+      } else {
+        await txn.update('users', values, where: 'id = ?', whereArgs: [userId]);
+      }
+
+      final mealBudgets = (userJson['meal_budgets'] as List<dynamic>?) ?? const [];
+      for (final raw in mealBudgets) {
+        if (raw is! Map) continue;
+        final m = Map<String, dynamic>.from(raw);
+        final mtInt = _num(m['meal_type_int']).toInt();
+        final prefVals = {
+          'user_id': userId,
+          'meal_type': (m['meal_type'] ?? 'B').toString(),
+          'meal_type_int': mtInt,
+          'display_name': (m['display_name'] ?? 'Meal').toString(),
+          'calories': _num(m['calories']).round(),
+          'calories_percent': _num(m['calories_percent'], 25),
+          'protein_budget': _num(m['protein_budget']),
+          'carbs_budget': _num(m['carbs_budget']),
+          'fats_budget': _num(m['fats_budget']),
+          'fibre_budget': _num(m['fibre_budget']),
+        };
+        final exPref = await txn.query(
+          'user_meal_preferences',
+          where: 'user_id = ? AND meal_type_int = ?',
+          whereArgs: [userId, mtInt],
+          limit: 1,
+        );
+        if (exPref.isEmpty) {
+          await txn.insert('user_meal_preferences', prefVals);
+        } else {
+          await txn.update('user_meal_preferences', prefVals, where: 'id = ?', whereArgs: [exPref.first['id']]);
+        }
+      }
+    });
+    await _setLocalState('active_user_id', '$userId');
+  }
+
+  Future<Map<String, dynamic>?> getCachedUser() async {
+    await init();
+    final activeRaw = await _getLocalState('active_user_id');
+    final activeId = int.tryParse(activeRaw ?? '') ?? 0;
+    if (activeId <= 0) return null;
+    final rows = await _appDb!.query('users', where: 'id = ?', whereArgs: [activeId], limit: 1);
+    if (rows.isEmpty) return null;
+    return _sanitizeUser(rows.first);
+  }
+
+  Future<void> clearCachedSession() async {
+    await init();
+    await _appDb!.delete('local_state', where: 'key = ?', whereArgs: ['active_user_id']);
+  }
+
+  Future<void> deleteCachedUserData(int userId) async {
+    await init();
+    await _appDb!.transaction((txn) async {
+      for (final table in const [
+        'user_meal_preferences',
+        'custom_foods',
+        'food_logs',
+        'my_meals',
+        'workout_logs',
+        'water_logs',
+        'weight_logs',
+        'sleep_logs',
+        'steps_logs',
+        'fasting_sessions',
+        'progress_photos',
+        'food_history_cache',
+        'endpoint_cache',
+        'pending_sync_ops',
+      ]) {
+        await txn.delete(table, where: 'user_id = ?', whereArgs: [userId]);
+      }
+      await txn.delete('users', where: 'id = ?', whereArgs: [userId]);
+      await txn.delete('local_state', where: 'key = ?', whereArgs: ['active_user_id']);
+    });
+  }
+
+  Future<void> saveDailyLogFromServer(int userId, String date, Map<String, dynamic> data) async {
+    await init();
+    final d = date.substring(0, 10);
+    await _appDb!.transaction((txn) async {
+      await txn.delete('food_logs', where: 'user_id = ? AND diary_date = ? AND id > 0', whereArgs: [userId, d]);
+      final meals = (data['meals'] as List<dynamic>?) ?? const [];
+      var entryCount = 0;
+      for (final rawMeal in meals) {
+        if (rawMeal is! Map) continue;
+        final mealType = (rawMeal['meal_type'] ?? 'B').toString();
+        final mealTypeInt = _num(rawMeal['meal_type_int']).toInt();
+        final entries = (rawMeal['entries'] as List<dynamic>?) ?? const [];
+        for (final rawEntry in entries) {
+          if (rawEntry is! Map) continue;
+          final e = Map<String, dynamic>.from(rawEntry);
+          final eid = _num(e['id']).toInt();
+          if (eid <= 0) continue;
+          entryCount++;
+          await txn.insert(
+            'food_logs',
+            {
+              'id': eid,
+              'user_id': userId,
+              'diary_date': (e['diary_date'] ?? d).toString().substring(0, 10),
+              'meal_type': (e['meal_type'] ?? mealType).toString(),
+              'meal_type_int': e['meal_type_int'] != null ? _num(e['meal_type_int']).toInt() : mealTypeInt,
+              'food_id': _num(e['food_id']).toInt(),
+              'is_custom_food': (e['is_custom_food'] == true || _num(e['is_custom_food']).toInt() == 1) ? 1 : 0,
+              'food_name': (e['food_name'] ?? 'Food').toString(),
+              'measure_id': e['measure_id'] != null ? _num(e['measure_id']).toInt() : null,
+              'measure_name': (e['measure_name'] ?? 'serve').toString(),
+              'measure_weight': _num(e['measure_weight'], 100),
+              'quantity': _num(e['quantity'], 1),
+              'calories': _num(e['calories']),
+              'protein': _num(e['protein']),
+              'fats': _num(e['fats']),
+              'carbs': _num(e['carbs']),
+              'fibre': _num(e['fibre']),
+              for (final k in _microTargets.keys) k: _num(e[k]),
+              if (e['consumed_at'] != null) 'consumed_at': e['consumed_at'].toString(),
+              if (e['created_at'] != null) 'created_at': e['created_at'].toString(),
+            },
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+        }
+      }
+      final consumed = (data['consumed'] as Map<String, dynamic>?) ?? const {};
+      if (entryCount > 0) {
+        await txn.insert(
+          'food_history_cache',
+          {
+            'user_id': userId,
+            'diary_date': d,
+            'calories': _num(consumed['calories']),
+            'protein': _num(consumed['protein']),
+            'fats': _num(consumed['fats']),
+            'carbs': _num(consumed['carbs']),
+            'fibre': _num(consumed['fibre']),
+            'entry_count': entryCount,
+          },
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      } else {
+        final localRows = await txn.query('food_logs', where: 'user_id = ? AND diary_date = ?', whereArgs: [userId, d]);
+        if (localRows.isEmpty) {
+          await txn.delete('food_history_cache', where: 'user_id = ? AND diary_date = ?', whereArgs: [userId, d]);
+        }
+      }
+    });
+  }
+
+  Future<void> saveHistoryFromServer(int userId, List<dynamic> historyRows) async {
+    await init();
+    await _appDb!.transaction((txn) async {
+      for (final raw in historyRows) {
+        if (raw is! Map) continue;
+        final r = Map<String, dynamic>.from(raw);
+        final d = (r['diary_date'] ?? '').toString();
+        if (d.isEmpty) continue;
+        await txn.insert(
+          'food_history_cache',
+          {
+            'user_id': userId,
+            'diary_date': d.substring(0, 10),
+            'calories': _num(r['calories']),
+            'protein': _num(r['protein']),
+            'fats': _num(r['fats']),
+            'carbs': _num(r['carbs']),
+            'fibre': _num(r['fibre']),
+            'entry_count': _num(r['entry_count']).toInt(),
+          },
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+    });
+  }
+
+  Future<void> saveWorkoutLogsFromServer(int userId, String date, List<dynamic> logs) async {
+    await init();
+    final d = date.substring(0, 10);
+    await _appDb!.transaction((txn) async {
+      await txn.delete('workout_logs', where: 'user_id = ? AND diary_date = ? AND id > 0', whereArgs: [userId, d]);
+      for (final raw in logs) {
+        if (raw is! Map) continue;
+        final w = Map<String, dynamic>.from(raw);
+        final wid = _num(w['id']).toInt();
+        if (wid <= 0) continue;
+        await txn.insert(
+          'workout_logs',
+          {
+            'id': wid,
+            'user_id': userId,
+            'diary_date': (w['diary_date'] ?? d).toString().substring(0, 10),
+            'workout_id': _num(w['workout_id']).toInt(),
+            'workout_name': (w['workout_name'] ?? 'Workout').toString(),
+            'level': (w['level'] ?? '').toString(),
+            'category': (w['category'] ?? '').toString(),
+            'duration_mins': _num(w['duration_mins']),
+            'distance_km': _num(w['distance_km']),
+            'reps': _num(w['reps']).toInt(),
+            'met': _num(w['met']),
+            'calories_burned': _num(w['calories_burned']),
+            if (w['created_at'] != null) 'created_at': w['created_at'].toString(),
+          },
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+    });
+  }
+
+  Future<void> saveTrackersDailyFromServer(int userId, String date, Map<String, dynamic> data) async {
+    await init();
+    final d = (data['date'] ?? date).toString().substring(0, 10);
+    final water = (data['water'] as Map<String, dynamic>?) ?? const {};
+    final sleep = (data['sleep'] as Map<String, dynamic>?) ?? const {};
+    final steps = (data['steps'] as Map<String, dynamic>?) ?? const {};
+    final weight = (data['weight'] as Map<String, dynamic>?) ?? const {};
+    final fasting = (data['fasting'] as Map<String, dynamic>?) ?? const {};
+
+    await _appDb!.transaction((txn) async {
+      Future<void> upsertTxn(String table, String dt, Map<String, dynamic> vals) async {
+        final ex = await txn.query(table, where: 'user_id = ? AND diary_date = ?', whereArgs: [userId, dt], limit: 1);
+        if (ex.isEmpty) {
+          await txn.insert(table, {'user_id': userId, 'diary_date': dt, ...vals});
+        } else {
+          await txn.update(table, vals, where: 'id = ?', whereArgs: [ex.first['id']]);
+        }
+      }
+
+      if (water.isNotEmpty) {
+        await upsertTxn('water_logs', d, {
+          'amount_ml': _num(water['amount_ml']).toInt(),
+          'goal_ml': _num(water['goal_ml'], 2500).toInt(),
+          'updated_at': DateTime.now().toIso8601String(),
+        });
+      }
+      if (sleep.isNotEmpty) {
+        await upsertTxn('sleep_logs', d, {
+          'duration_hours': _num(sleep['duration_hours']),
+          'bed_time': (sleep['bed_time'] ?? '23:00').toString(),
+          'wake_time': (sleep['wake_time'] ?? '07:00').toString(),
+          'quality': (sleep['quality'] ?? 'Good').toString(),
+          'updated_at': DateTime.now().toIso8601String(),
+        });
+      }
+      if (steps.isNotEmpty) {
+        await upsertTxn('steps_logs', d, {
+          'steps': _num(steps['steps']).toInt(),
+          'goal_steps': _num(steps['goal_steps'], 8000).toInt(),
+          'distance_km': _num(steps['distance_km']),
+          'calories_burned': _num(steps['calories_burned']),
+          'updated_at': DateTime.now().toIso8601String(),
+        });
+      }
+      final wHist = (weight['history'] as List<dynamic>?) ?? const [];
+      for (final rawW in wHist) {
+        if (rawW is! Map) continue;
+        final wd = (rawW['diary_date'] ?? '').toString();
+        if (wd.isEmpty) continue;
+        await upsertTxn('weight_logs', wd.substring(0, 10), {
+          'weight_kg': _num(rawW['weight_kg']),
+          'bmi': _num(rawW['bmi']),
+          'note': (rawW['note'] ?? '').toString(),
+        });
+      }
+      if (weight['current_kg'] != null || weight['target_kg'] != null) {
+        await txn.update(
+          'users',
+          {
+            if (weight['current_kg'] != null) 'weight_kg': _num(weight['current_kg']),
+            if (weight['target_kg'] != null) 'target_weight_kg': _num(weight['target_kg']),
+          },
+          where: 'id = ?',
+          whereArgs: [userId],
+        );
+      }
+
+      if (fasting.isNotEmpty) {
+        await txn.delete('fasting_sessions', where: 'user_id = ? AND id > 0', whereArgs: [userId]);
+        final allFast = <dynamic>[
+          if (fasting['active'] != null) fasting['active'],
+          ...((fasting['history'] as List<dynamic>?) ?? const []),
+        ];
+        for (final rawF in allFast) {
+          if (rawF is! Map) continue;
+          final f = Map<String, dynamic>.from(rawF);
+          final fid = _num(f['id']).toInt();
+          if (fid <= 0) continue;
+          await txn.insert(
+            'fasting_sessions',
+            {
+              'id': fid,
+              'user_id': userId,
+              'plan_name': (f['plan_name'] ?? '16:8').toString(),
+              'fasting_hours': _num(f['fasting_hours'], 16).toInt(),
+              'eating_hours': _num(f['eating_hours'], 8).toInt(),
+              'started_at': (f['started_at'] ?? DateTime.now().toIso8601String()).toString(),
+              'target_end_at': (f['target_end_at'] ?? DateTime.now().toIso8601String()).toString(),
+              'ended_at': f['ended_at']?.toString(),
+              'is_active': (f['is_active'] == true || _num(f['is_active']).toInt() == 1) ? 1 : 0,
+              'is_goal_met': (f['is_goal_met'] == true || _num(f['is_goal_met']).toInt() == 1) ? 1 : 0,
+            },
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+        }
+      }
+    });
+  }
+
+  Future<void> saveSavedMealsFromServer(int userId, List<dynamic> meals) async {
+    await init();
+    await _appDb!.transaction((txn) async {
+      await txn.delete('my_meals', where: 'user_id = ? AND id > 0', whereArgs: [userId]);
+      for (final raw in meals) {
+        if (raw is! Map) continue;
+        final m = Map<String, dynamic>.from(raw);
+        final mid = _num(m['id']).toInt();
+        if (mid <= 0) continue;
+        await txn.insert(
+          'my_meals',
+          {
+            'id': mid,
+            'user_id': userId,
+            'name': (m['name'] ?? 'Saved Meal').toString(),
+            'meal_type': (m['meal_type'] ?? 'L').toString(),
+            'items_json': m['items_json']?.toString() ?? jsonEncode(m['items'] ?? const []),
+            'total_calories': _num(m['total_calories']),
+            'total_protein': _num(m['total_protein']),
+            'total_fats': _num(m['total_fats']),
+            'total_carbs': _num(m['total_carbs']),
+            'total_fibre': _num(m['total_fibre']),
+          },
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+    });
+  }
+
+  Future<void> saveProgressPhotosFromServer(int userId, List<dynamic> photos) async {
+    await init();
+    await _appDb!.transaction((txn) async {
+      await txn.delete('progress_photos', where: 'user_id = ? AND id > 0', whereArgs: [userId]);
+      for (final raw in photos) {
+        if (raw is! Map) continue;
+        final ph = Map<String, dynamic>.from(raw);
+        final pid = _num(ph['id']).toInt();
+        if (pid <= 0) continue;
+        await txn.insert(
+          'progress_photos',
+          {
+            'id': pid,
+            'user_id': userId,
+            'diary_date': (ph['diary_date'] ?? _todayIso()).toString().substring(0, 10),
+            'image_base64': (ph['image_base64'] ?? '').toString(),
+            'weight_kg': ph['weight_kg'] != null ? _num(ph['weight_kg']) : null,
+            'note': (ph['note'] ?? '').toString(),
+            if (ph['created_at'] != null) 'created_at': ph['created_at'].toString(),
+          },
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+    });
+  }
+
+  Future<void> saveCustomFoodFromServer(int userId, Map<String, dynamic> foodJson) async {
+    await init();
+    if (foodJson['is_custom_food'] != true) return;
+    final fid = _num(foodJson['food_id']).toInt();
+    if (fid <= 0) return;
+    final defM = (foodJson['default_measure'] as Map<String, dynamic>?) ?? const {};
+    await _appDb!.insert(
+      'custom_foods',
+      {
+        'id': fid,
+        'user_id': userId,
+        'food_name': (foodJson['food_name'] ?? 'Custom Food').toString(),
+        'food_category': (foodJson['food_category'] ?? 'C').toString(),
+        'calories': _num(foodJson['calories_per_100g']),
+        'protein': _num(foodJson['protein_per_100g']),
+        'fats': _num(foodJson['fats_per_100g']),
+        'carbs': _num(foodJson['carbs_per_100g']),
+        'fibre': _num(foodJson['fibre_per_100g']),
+        'measure_name': (defM['measure_name'] ?? 'serve').toString(),
+        'measure_weight': _num(defM['measure_weight'], 100),
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<Map<String, dynamic>> handleOfflineMutation(
+    String method,
+    String pathWithQuery, {
+    Map<String, dynamic>? body,
+    String? token,
+  }) async {
+    final result = await handle(method, pathWithQuery, body: body, token: token);
+    final user = await _requireUser(token);
+    final userId = _num(user['id']).toInt();
+    final path = Uri.parse('http://local$pathWithQuery').path;
+    final reqBody = body ?? <String, dynamic>{};
+
+    // Track local_id for offline-created entities so subsequent updates/deletes reconcile cleanly
+    int? localId;
+    String? entityType;
+    if (method == 'POST' && path == '/api/v1/foodlog') {
+      localId = _num((result['entry'] as Map?)?['id']).toInt();
+      entityType = 'food_log';
+    } else if (method == 'POST' && path == '/api/v1/foods/custom') {
+      localId = _num((result['food'] as Map?)?['food_id']).toInt();
+      entityType = 'custom_food';
+    } else if (method == 'POST' && path == '/api/v1/workouts/logs') {
+      localId = _num((result['entry'] as Map?)?['id']).toInt();
+      entityType = 'workout_log';
+    } else if (method == 'POST' && path == '/api/v1/meals') {
+      localId = _num((result['meal'] as Map?)?['id']).toInt();
+      entityType = 'saved_meal';
+    } else if (method == 'POST' && path == '/api/v1/trackers/progress-photos') {
+      localId = _num((result['photo'] as Map?)?['id']).toInt();
+      entityType = 'progress_photo';
+    }
+
+    // Reconcile offline updates/deletes targeting an offline-created (negative ID) row
+    if (method == 'DELETE') {
+      final segId = int.tryParse(path.split('/').last);
+      if (segId != null && segId < 0) {
+        await _appDb!.delete(
+          'pending_sync_ops',
+          where: 'user_id = ? AND local_id = ?',
+          whereArgs: [userId, segId],
+        );
+        return result;
+      }
+    }
+    if (method == 'PATCH' && path.startsWith('/api/v1/foodlog/')) {
+      final segId = int.tryParse(path.split('/').last);
+      if (segId != null && segId < 0) {
+        final queued = await _appDb!.query(
+          'pending_sync_ops',
+          where: 'user_id = ? AND local_id = ? AND method = ?',
+          whereArgs: [userId, segId, 'POST'],
+          limit: 1,
+        );
+        if (queued.isNotEmpty) {
+          final merged = Map<String, dynamic>.from(jsonDecode((queued.first['body_json'] ?? '{}').toString()) as Map);
+          if (reqBody['quantity'] != null) merged['quantity'] = reqBody['quantity'];
+          if (reqBody['meal_type'] != null) merged['meal_type'] = reqBody['meal_type'];
+          await _appDb!.update(
+            'pending_sync_ops',
+            {'body_json': jsonEncode(merged)},
+            where: 'id = ?',
+            whereArgs: [queued.first['id']],
+          );
+          return result;
+        }
+      }
+    }
+
+    await _appDb!.insert('pending_sync_ops', {
+      'user_id': userId,
+      'method': method,
+      'path': pathWithQuery,
+      'body_json': jsonEncode(reqBody),
+      'local_id': localId,
+      'entity_type': entityType,
+    });
+    return result;
+  }
+
+  Future<List<Map<String, dynamic>>> getPendingOps(int userId) async {
+    await init();
+    return _appDb!.query('pending_sync_ops', where: 'user_id = ?', whereArgs: [userId], orderBy: 'id ASC');
+  }
+
+  Future<void> removePendingOp(int opId) async {
+    await init();
+    await _appDb!.delete('pending_sync_ops', where: 'id = ?', whereArgs: [opId]);
+  }
+
+  Future<void> remapPendingCustomFoodId(int userId, int oldNegId, int newServerId) async {
+    await init();
+    final ops = await getPendingOps(userId);
+    for (final op in ops) {
+      final raw = (op['body_json'] ?? '{}').toString();
+      if (!raw.contains('$oldNegId')) continue;
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic>) {
+        var changed = false;
+        if (decoded['is_custom_food'] == true && _num(decoded['food_id']).toInt() == oldNegId) {
+          decoded['food_id'] = newServerId;
+          changed = true;
+        }
+        if (decoded['items'] is List) {
+          for (final it in decoded['items'] as List) {
+            if (it is Map && it['is_custom_food'] == true && _num(it['food_id']).toInt() == oldNegId) {
+              it['food_id'] = newServerId;
+              changed = true;
+            }
+          }
+        }
+        if (changed) {
+          await _appDb!.update('pending_sync_ops', {'body_json': jsonEncode(decoded)}, where: 'id = ?', whereArgs: [op['id']]);
+        }
+      }
+    }
   }
 }

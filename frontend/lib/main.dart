@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'models/models.dart';
 import 'screens/auth_screen.dart';
@@ -35,14 +36,48 @@ class _HealthifyCalorieAppState extends State<HealthifyCalorieApp> {
   Future<void> _bootstrap() async {
     await Future.wait([_api.init(), _themeController.load()]);
     if (_api.isAuthenticated) {
+      final cached = await _api.getCachedUser();
+      if (cached != null) {
+        if (mounted) {
+          setState(() {
+            _user = cached;
+            _bootstrapping = false;
+          });
+        }
+        unawaited(_refreshUserInBackground());
+        return;
+      }
       try {
         final me = await _api.getMe();
         if (mounted) setState(() => _user = me);
+      } on ApiException catch (e) {
+        if (e.statusCode == 401) {
+          await _api.clearTokens();
+          await _api.clearLocalSession();
+        }
       } catch (_) {
         await _api.clearTokens();
+        await _api.clearLocalSession();
       }
     }
     if (mounted) setState(() => _bootstrapping = false);
+  }
+
+  Future<void> _refreshUserInBackground() async {
+    try {
+      await _api.flushPendingSyncOps();
+      final me = await _api.getMe(forceRemote: true);
+      if (mounted) {
+        setState(() => _user = me);
+      }
+      unawaited(_api.syncOnlineToOffline());
+    } on ApiException catch (e) {
+      if (e.statusCode == 401) {
+        await _api.clearTokens();
+        await _api.clearLocalSession();
+        if (mounted) setState(() => _user = null);
+      }
+    } catch (_) {}
   }
 
   @override

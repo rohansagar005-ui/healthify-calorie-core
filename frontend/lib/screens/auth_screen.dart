@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import '../models/models.dart';
 import '../services/api_client.dart';
@@ -82,7 +81,6 @@ class _AuthScreenState extends State<AuthScreen>
   Future<void> _submitLogin() async {
     _startLoading();
     try {
-      await widget.api.setConnectionMode(offline: false);
       final user = await widget.api.login(
         identifier: _emailCtrl.text.trim(),
         password: _passwordCtrl.text,
@@ -98,7 +96,6 @@ class _AuthScreenState extends State<AuthScreen>
   Future<void> _submitSignup() async {
     _startLoading();
     try {
-      await widget.api.setConnectionMode(offline: false);
       final user = await widget.api.signup(
         name: _nameCtrl.text.trim(),
         email: _emailCtrl.text.trim(),
@@ -109,22 +106,6 @@ class _AuthScreenState extends State<AuthScreen>
         weightKg: 70,
         activityLevel: 'moderate',
         goalType: 'lose',
-      );
-      widget.onAuthenticated(user);
-    } catch (e) {
-      setState(() => _error = e.toString());
-    } finally {
-      _stopLoading();
-    }
-  }
-
-  Future<void> _continueOffline() async {
-    _startLoading();
-    try {
-      await widget.api.setConnectionMode(offline: true);
-      final user = await widget.api.login(
-        identifier: 'demo@healthifycore.local',
-        password: 'password123',
       );
       widget.onAuthenticated(user);
     } catch (e) {
@@ -272,27 +253,9 @@ class _AuthScreenState extends State<AuthScreen>
                   if (_slowWake) ...[
                     const SizedBox(height: 10),
                     Text(
-                      'Waking up cloud server... this can take ~30s on first launch, or continue offline below.',
+                      'Waking up cloud server... this can take ~30s on first launch.',
                       textAlign: TextAlign.center,
                       style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
-                    ),
-                  ],
-                  if (!kIsWeb) ...[
-                    const SizedBox(height: 14),
-                    SizedBox(
-                      width: double.infinity,
-                      child: MensuraSoftButton(
-                        height: 48,
-                        onPressed: _loading ? null : _continueOffline,
-                        child: Text(
-                          'Continue Without Account (Offline)',
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w600,
-                            color: cs.onSurface,
-                          ),
-                        ),
-                      ),
                     ),
                   ],
                 ],

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -33,6 +34,10 @@ class ApiClient {
   final bool _explicitHttpClient;
   final LocalApiEngine _localEngine = LocalApiEngine();
   bool useLocalEngine = false;
+  bool _isOffline = false;
+  int? _cachedUserId;
+  bool _syncingInProgress = false;
+  DateTime? _lastBackgroundSync;
 
   ApiClient({http.Client? client})
       : _http = client ?? http.Client(),
@@ -43,48 +48,107 @@ class ApiClient {
   }
 
   bool get isAuthenticated => _accessToken != null && _accessToken!.isNotEmpty;
+  bool get isOffline => _isOffline;
+  bool get hasLocalDatabase => !kIsWeb && !_explicitHttpClient;
 
   Future<void> init() async {
     final prefs = await SharedPreferences.getInstance();
     _accessToken = prefs.getString('access_token');
     _refreshToken = prefs.getString('refresh_token');
-    if (!kIsWeb && !_explicitHttpClient && prefs.getString('connection_mode') == 'local') {
+    _cachedUserId = prefs.getInt('cached_user_id');
+    useLocalEngine = false;
+    if (hasLocalDatabase) {
       try {
         await _localEngine.init();
-        useLocalEngine = true;
-      } catch (_) {
-        useLocalEngine = false;
-      }
-    } else {
-      useLocalEngine = false;
+      } catch (_) {}
+    }
+  }
+
+  Future<UserProfile?> getCachedUser() async {
+    if (hasLocalDatabase) {
+      try {
+        final localUser = await _localEngine.getCachedUser();
+        if (localUser != null) {
+          _cachedUserId = (localUser['id'] as num?)?.toInt();
+          return UserProfile.fromJson(localUser);
+        }
+      } catch (_) {}
+    }
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString('cached_user_json');
+    if (raw != null && raw.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(raw) as Map<String, dynamic>;
+        _cachedUserId = (decoded['id'] as num?)?.toInt();
+        return UserProfile.fromJson(decoded);
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  Future<void> _cacheUser(Map<String, dynamic> userJson) async {
+    final uid = (userJson['id'] as num?)?.toInt();
+    if (uid != null && uid > 0) {
+      _cachedUserId = uid;
+    }
+    final prefs = await SharedPreferences.getInstance();
+    if (_cachedUserId != null) {
+      await prefs.setInt('cached_user_id', _cachedUserId!);
+    }
+    await prefs.setString('cached_user_json', jsonEncode(userJson));
+    if (hasLocalDatabase) {
+      try {
+        await _localEngine.saveUserFromServer(userJson);
+      } catch (_) {}
+    }
+  }
+
+  Future<void> clearLocalSession() async {
+    _cachedUserId = null;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove('cached_user_id');
+    await prefs.remove('cached_user_json');
+    if (hasLocalDatabase) {
+      try {
+        await _localEngine.clearCachedSession();
+      } catch (_) {}
     }
   }
 
   Future<void> warmUpServer() async {
-    if (useLocalEngine || _explicitHttpClient) return;
+    if (_explicitHttpClient) return;
     try {
-      await _http.get(Uri.parse('$baseUrl/health')).timeout(const Duration(seconds: 20));
+      final res = await _http.get(Uri.parse('$baseUrl/health')).timeout(const Duration(seconds: 20));
+      if (res.statusCode >= 200 && res.statusCode < 500) {
+        _isOffline = false;
+      }
     } catch (_) {}
+  }
+
+  Future<bool> checkServerAndSync() async {
+    if (_explicitHttpClient) return true;
+    try {
+      final res = await _http.get(Uri.parse('$baseUrl/health')).timeout(const Duration(seconds: 8));
+      if (res.statusCode >= 200 && res.statusCode < 500) {
+        _isOffline = false;
+        await flushPendingSyncOps();
+        return true;
+      }
+    } catch (_) {}
+    return false;
   }
 
   Future<void> setConnectionMode({required bool offline, String? serverUrl}) async {
     final prefs = await SharedPreferences.getInstance();
-    if (kIsWeb) {
-      useLocalEngine = false;
-    } else {
-      useLocalEngine = offline;
-      await prefs.setString('connection_mode', offline ? 'local' : 'remote');
-    }
+    _isOffline = hasLocalDatabase && offline;
     if (serverUrl != null && serverUrl.trim().isNotEmpty) {
       baseUrl = serverUrl.trim().replaceAll(RegExp(r'/$'), '');
       await prefs.setString('api_base_url', baseUrl);
     }
-    if (useLocalEngine) {
+    if (hasLocalDatabase) {
       try {
         await _localEngine.init();
-      } catch (_) {
-        useLocalEngine = false;
-      }
+      } catch (_) {}
     }
   }
 
@@ -108,19 +172,55 @@ class ApiClient {
     await prefs.remove('refresh_token');
   }
 
+  bool _shouldQueueOfflineMutation(String method, String path) {
+    if (method == 'GET') return false;
+    final cleanPath = Uri.parse('http://local$path').path;
+    if (cleanPath == '/api/v1/foods/snap-analyze' ||
+        cleanPath == '/api/v1/foods/request' ||
+        cleanPath == '/api/v1/foods/barcode/ocr-label' ||
+        cleanPath == '/api/v1/foods/test-gemini-key') {
+      return false;
+    }
+    return true;
+  }
+
+  Future<Map<String, dynamic>> _runLocalFallback(
+    String method,
+    String path, {
+    Map<String, dynamic>? body,
+    bool auth = true,
+  }) async {
+    try {
+      if (_shouldQueueOfflineMutation(method, path)) {
+        return await _localEngine.handleOfflineMutation(
+          method,
+          path,
+          body: body,
+          token: auth ? _accessToken : null,
+        );
+      }
+      return await _localEngine.handle(
+        method,
+        path,
+        body: body,
+        token: auth ? _accessToken : null,
+      );
+    } on LocalApiException catch (e) {
+      throw ApiException(e.statusCode, e.message);
+    }
+  }
+
   Future<Map<String, dynamic>> _request(
     String method,
     String path, {
     Map<String, dynamic>? body,
     bool auth = true,
     bool retryRefresh = true,
+    bool allowOfflineFallback = true,
+    bool forceRemote = false,
   }) async {
-    if (useLocalEngine && !kIsWeb) {
-      try {
-        return await _localEngine.handle(method, path, body: body, token: auth ? _accessToken : null);
-      } on LocalApiException catch (e) {
-        throw ApiException(e.statusCode, e.message);
-      }
+    if (hasLocalDatabase && allowOfflineFallback && !forceRemote && _isOffline) {
+      return _runLocalFallback(method, path, body: body, auth: auth);
     }
 
     final uri = Uri.parse('$baseUrl$path');
@@ -132,31 +232,52 @@ class ApiClient {
     late http.Response res;
     final encoded = body != null ? jsonEncode(body) : null;
     const reqTimeout = Duration(seconds: 65);
-    switch (method) {
-      case 'GET':
-        res = await _http.get(uri, headers: headers).timeout(reqTimeout);
-        break;
-      case 'POST':
-        res = await _http.post(uri, headers: headers, body: encoded).timeout(reqTimeout);
-        break;
-      case 'PUT':
-        res = await _http.put(uri, headers: headers, body: encoded).timeout(reqTimeout);
-        break;
-      case 'PATCH':
-        res = await _http.patch(uri, headers: headers, body: encoded).timeout(reqTimeout);
-        break;
-      case 'DELETE':
-        res = await _http.delete(uri, headers: headers, body: encoded).timeout(reqTimeout);
-        break;
-      default:
-        throw ArgumentError('Unsupported HTTP method: $method');
+    try {
+      switch (method) {
+        case 'GET':
+          res = await _http.get(uri, headers: headers).timeout(reqTimeout);
+          break;
+        case 'POST':
+          res = await _http.post(uri, headers: headers, body: encoded).timeout(reqTimeout);
+          break;
+        case 'PUT':
+          res = await _http.put(uri, headers: headers, body: encoded).timeout(reqTimeout);
+          break;
+        case 'PATCH':
+          res = await _http.patch(uri, headers: headers, body: encoded).timeout(reqTimeout);
+          break;
+        case 'DELETE':
+          res = await _http.delete(uri, headers: headers, body: encoded).timeout(reqTimeout);
+          break;
+        default:
+          throw ArgumentError('Unsupported HTTP method: $method');
+      }
+    } catch (e) {
+      if (hasLocalDatabase && allowOfflineFallback && !forceRemote) {
+        _isOffline = true;
+        return _runLocalFallback(method, path, body: body, auth: auth);
+      }
+      rethrow;
     }
 
     if (res.statusCode == 401 && auth && retryRefresh && _refreshToken != null) {
       final refreshed = await _tryRefresh();
       if (refreshed) {
-        return _request(method, path, body: body, auth: true, retryRefresh: false);
+        return _request(
+          method,
+          path,
+          body: body,
+          auth: true,
+          retryRefresh: false,
+          allowOfflineFallback: allowOfflineFallback,
+          forceRemote: forceRemote,
+        );
       }
+    }
+
+    if (res.statusCode >= 500 && hasLocalDatabase && allowOfflineFallback && !forceRemote) {
+      _isOffline = true;
+      return _runLocalFallback(method, path, body: body, auth: auth);
     }
 
     final decoded = res.body.isNotEmpty
@@ -166,24 +287,30 @@ class ApiClient {
     if (res.statusCode >= 400) {
       throw ApiException(res.statusCode, (decoded['error'] as String?) ?? 'Request failed (${res.statusCode})');
     }
+    _isOffline = false;
     return decoded;
   }
 
   Future<bool> _tryRefresh() async {
     if (_refreshToken == null) return false;
     try {
-      final res = await _http.post(
-        Uri.parse('$baseUrl/api/v1/auth/refresh'),
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({'refresh_token': _refreshToken}),
-      );
+      final res = await _http
+          .post(
+            Uri.parse('$baseUrl/api/v1/auth/refresh'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({'refresh_token': _refreshToken}),
+          )
+          .timeout(const Duration(seconds: 20));
       if (res.statusCode == 200) {
         final data = jsonDecode(res.body) as Map<String, dynamic>;
         await _saveTokens(data['access_token'] as String, data['refresh_token'] as String);
         return true;
       }
+      if (res.statusCode == 401 || res.statusCode == 403) {
+        await clearTokens();
+        await clearLocalSession();
+      }
     } catch (_) {}
-    await clearTokens();
     return false;
   }
 
@@ -202,6 +329,7 @@ class ApiClient {
       'POST',
       '/api/v1/auth/signup',
       auth: false,
+      allowOfflineFallback: false,
       body: {
         'name': name,
         'email': email,
@@ -215,7 +343,9 @@ class ApiClient {
       },
     );
     await _saveTokens(data['access_token'] as String, data['refresh_token'] as String);
-    return UserProfile.fromJson(data['user'] as Map<String, dynamic>);
+    final userMap = data['user'] as Map<String, dynamic>;
+    await _cacheUser(userMap);
+    return UserProfile.fromJson(userMap);
   }
 
   Future<UserProfile> login({required String identifier, required String password}) async {
@@ -223,10 +353,13 @@ class ApiClient {
       'POST',
       '/api/v1/auth/login',
       auth: false,
+      allowOfflineFallback: false,
       body: {'identifier': identifier, 'password': password},
     );
     await _saveTokens(data['access_token'] as String, data['refresh_token'] as String);
-    return UserProfile.fromJson(data['user'] as Map<String, dynamic>);
+    final userMap = data['user'] as Map<String, dynamic>;
+    await _cacheUser(userMap);
+    return UserProfile.fromJson(userMap);
   }
 
   Future<String?> sendOtp(String identifier) async {
@@ -234,6 +367,7 @@ class ApiClient {
       'POST',
       '/api/v1/auth/otp/send',
       auth: false,
+      allowOfflineFallback: false,
       body: {'identifier': identifier},
     );
     return data['dev_otp'] as String?;
@@ -248,29 +382,50 @@ class ApiClient {
       'POST',
       '/api/v1/auth/otp/verify',
       auth: false,
+      allowOfflineFallback: false,
       body: {'identifier': identifier, 'code': code, 'name': ?name},
     );
     await _saveTokens(data['access_token'] as String, data['refresh_token'] as String);
-    return UserProfile.fromJson(data['user'] as Map<String, dynamic>);
+    final userMap = data['user'] as Map<String, dynamic>;
+    await _cacheUser(userMap);
+    return UserProfile.fromJson(userMap);
   }
 
   Future<void> logout() async {
     try {
-      await _request('POST', '/api/v1/auth/logout', auth: false, body: {'refresh_token': _refreshToken});
+      await _request(
+        'POST',
+        '/api/v1/auth/logout',
+        auth: false,
+        allowOfflineFallback: false,
+        body: {'refresh_token': _refreshToken},
+      ).timeout(const Duration(seconds: 5));
     } catch (_) {}
-    await setConnectionMode(offline: false);
+    _isOffline = false;
     await clearTokens();
+    await clearLocalSession();
   }
 
   Future<void> deleteAccount() async {
-    await _request('DELETE', '/api/v1/auth/account');
-    await setConnectionMode(offline: false);
+    final uid = _cachedUserId;
+    await _request('DELETE', '/api/v1/auth/account', allowOfflineFallback: false);
+    if (hasLocalDatabase && uid != null) {
+      try {
+        await _localEngine.deleteCachedUserData(uid);
+      } catch (_) {}
+    }
+    _isOffline = false;
     await clearTokens();
+    await clearLocalSession();
   }
 
-  Future<UserProfile> getMe() async {
-    final data = await _request('GET', '/api/v1/auth/me');
-    return UserProfile.fromJson(data['user'] as Map<String, dynamic>);
+  Future<UserProfile> getMe({bool forceRemote = false}) async {
+    final data = await _request('GET', '/api/v1/auth/me', forceRemote: forceRemote);
+    final userMap = data['user'] as Map<String, dynamic>;
+    if (!_isOffline) {
+      await _cacheUser(userMap);
+    }
+    return UserProfile.fromJson(userMap);
   }
 
   Future<UserProfile> updateProfile({
@@ -305,7 +460,9 @@ class ApiClient {
         'daily_calorie_budget': customCalorieBudget,
       },
     );
-    return UserProfile.fromJson(data['user'] as Map<String, dynamic>);
+    final userMap = data['user'] as Map<String, dynamic>;
+    await _cacheUser(userMap);
+    return UserProfile.fromJson(userMap);
   }
 
   Future<List<FoodItem>> searchFoods({
@@ -326,13 +483,22 @@ class ApiClient {
     };
     final qs = Uri(queryParameters: params).query;
     final data = await _request('GET', '/api/v1/foods/search?$qs');
-    return ((data['items'] as List<dynamic>?) ?? [])
-        .map((e) => FoodItem.fromJson(e as Map<String, dynamic>))
-        .toList();
+    final rawItems = (data['items'] as List<dynamic>?) ?? [];
+    if (hasLocalDatabase && !_isOffline && _cachedUserId != null) {
+      for (final raw in rawItems) {
+        if (raw is Map<String, dynamic> && raw['is_custom_food'] == true) {
+          unawaited(_localEngine.saveCustomFoodFromServer(_cachedUserId!, raw));
+        }
+      }
+    }
+    return rawItems.map((e) => FoodItem.fromJson(e as Map<String, dynamic>)).toList();
   }
 
   Future<List<DietPlanMeal>> getDietPlan() async {
     final data = await _request('GET', '/api/v1/foods/diet-plan');
+    if (hasLocalDatabase && !_isOffline && _cachedUserId != null) {
+      unawaited(_localEngine.saveEndpointCache(_cachedUserId!, 'diet_plan', data));
+    }
     return ((data['meals'] as List<dynamic>?) ?? [])
         .map((e) => DietPlanMeal.fromJson(e as Map<String, dynamic>))
         .toList();
@@ -341,6 +507,11 @@ class ApiClient {
   Future<BarcodeLookupOutcome> lookupBarcodeDetailed(String code) async {
     final clean = code.replaceAll(RegExp(r'[^0-9A-Za-z]'), '').trim();
     final data = await _request('GET', '/api/v1/foods/barcode/$clean');
+    if (hasLocalDatabase && !_isOffline && _cachedUserId != null && data['food'] is Map<String, dynamic>) {
+      final fMap = data['food'] as Map<String, dynamic>;
+      unawaited(_localEngine.saveCustomFoodFromServer(_cachedUserId!, fMap));
+      unawaited(_localEngine.saveEndpointCache(_cachedUserId!, 'barcode:$clean', {'food': fMap}));
+    }
     final food = data['food'] != null ? FoodItem.fromJson(data['food'] as Map<String, dynamic>) : null;
     final needsEnrichment = data['needs_nutrition_enrichment'] == true;
     final ctx = data['barcode_context'] is Map<String, dynamic>
@@ -404,6 +575,11 @@ class ApiClient {
         'source': source,
       },
     );
+    if (hasLocalDatabase && !_isOffline && _cachedUserId != null && data['food'] is Map<String, dynamic>) {
+      final fMap = data['food'] as Map<String, dynamic>;
+      unawaited(_localEngine.saveCustomFoodFromServer(_cachedUserId!, fMap));
+      unawaited(_localEngine.saveEndpointCache(_cachedUserId!, 'barcode:$clean', {'food': fMap}));
+    }
     return FoodItem.fromJson(data['food'] as Map<String, dynamic>);
   }
 
@@ -942,11 +1118,21 @@ Reply strictly in valid JSON with this exact shape:
         'measure_weight': measureWeight,
       },
     );
+    if (hasLocalDatabase && !_isOffline && _cachedUserId != null && data['food'] is Map<String, dynamic>) {
+      await _localEngine.saveCustomFoodFromServer(_cachedUserId!, data['food'] as Map<String, dynamic>);
+    }
     return FoodItem.fromJson(data['food'] as Map<String, dynamic>);
   }
 
-  Future<DailySummary> getDailyLog(String date) async {
+  Future<DailySummary> getDailyLog(String date, {bool preferLocal = false}) async {
+    if (preferLocal && hasLocalDatabase) {
+      final data = await _localEngine.handle('GET', '/api/v1/foodlog/daily?date=$date', token: _accessToken);
+      return DailySummary.fromJson(data);
+    }
     final data = await _request('GET', '/api/v1/foodlog/daily?date=$date');
+    if (hasLocalDatabase && !_isOffline && _cachedUserId != null) {
+      await _localEngine.saveDailyLogFromServer(_cachedUserId!, date, data);
+    }
     return DailySummary.fromJson(data);
   }
 
@@ -995,13 +1181,26 @@ Reply strictly in valid JSON with this exact shape:
 
   Future<void> deleteFoodLog(int id) async {
     await _request('DELETE', '/api/v1/foodlog/$id');
+    if (hasLocalDatabase && !_isOffline) {
+      try {
+        await _localEngine.handle('DELETE', '/api/v1/foodlog/$id', token: _accessToken);
+      } catch (_) {}
+    }
   }
 
-  Future<List<HistoryDay>> getHistory({int days = 7}) async {
+  Future<List<HistoryDay>> getHistory({int days = 7, bool preferLocal = false}) async {
+    if (preferLocal && hasLocalDatabase) {
+      final data = await _localEngine.handle('GET', '/api/v1/foodlog/history?days=$days', token: _accessToken);
+      return ((data['history'] as List<dynamic>?) ?? [])
+          .map((e) => HistoryDay.fromJson(e as Map<String, dynamic>))
+          .toList();
+    }
     final data = await _request('GET', '/api/v1/foodlog/history?days=$days');
-    return ((data['history'] as List<dynamic>?) ?? [])
-        .map((e) => HistoryDay.fromJson(e as Map<String, dynamic>))
-        .toList();
+    final raw = (data['history'] as List<dynamic>?) ?? [];
+    if (hasLocalDatabase && !_isOffline && _cachedUserId != null) {
+      await _localEngine.saveHistoryFromServer(_cachedUserId!, raw);
+    }
+    return raw.map((e) => HistoryDay.fromJson(e as Map<String, dynamic>)).toList();
   }
 
   // --- Workouts ---
@@ -1022,11 +1221,19 @@ Reply strictly in valid JSON with this exact shape:
         .toList();
   }
 
-  Future<List<WorkoutLogEntry>> getWorkoutLogs(String date) async {
+  Future<List<WorkoutLogEntry>> getWorkoutLogs(String date, {bool preferLocal = false}) async {
+    if (preferLocal && hasLocalDatabase) {
+      final data = await _localEngine.handle('GET', '/api/v1/workouts/logs?date=$date', token: _accessToken);
+      return ((data['logs'] as List<dynamic>?) ?? [])
+          .map((e) => WorkoutLogEntry.fromJson(e as Map<String, dynamic>))
+          .toList();
+    }
     final data = await _request('GET', '/api/v1/workouts/logs?date=$date');
-    return ((data['logs'] as List<dynamic>?) ?? [])
-        .map((e) => WorkoutLogEntry.fromJson(e as Map<String, dynamic>))
-        .toList();
+    final raw = (data['logs'] as List<dynamic>?) ?? [];
+    if (hasLocalDatabase && !_isOffline && _cachedUserId != null) {
+      await _localEngine.saveWorkoutLogsFromServer(_cachedUserId!, date, raw);
+    }
+    return raw.map((e) => WorkoutLogEntry.fromJson(e as Map<String, dynamic>)).toList();
   }
 
   Future<WorkoutLogEntry> logWorkout({
@@ -1052,10 +1259,18 @@ Reply strictly in valid JSON with this exact shape:
 
   Future<void> deleteWorkoutLog(int id) async {
     await _request('DELETE', '/api/v1/workouts/logs/$id');
+    if (hasLocalDatabase && !_isOffline) {
+      try {
+        await _localEngine.handle('DELETE', '/api/v1/workouts/logs/$id', token: _accessToken);
+      } catch (_) {}
+    }
   }
 
   Future<List<YogaGuideline>> getYogaGuidelines() async {
     final data = await _request('GET', '/api/v1/workouts/yoga-guidelines');
+    if (hasLocalDatabase && !_isOffline && _cachedUserId != null) {
+      unawaited(_localEngine.saveEndpointCache(_cachedUserId!, 'yoga_guidelines', data));
+    }
     return ((data['items'] as List<dynamic>?) ?? [])
         .map((e) => YogaGuideline.fromJson(e as Map<String, dynamic>))
         .toList();
@@ -1063,6 +1278,9 @@ Reply strictly in valid JSON with this exact shape:
 
   Future<List<WorkoutSplit>> getWorkoutSplits() async {
     final data = await _request('GET', '/api/v1/workouts/splits');
+    if (hasLocalDatabase && !_isOffline && _cachedUserId != null) {
+      unawaited(_localEngine.saveEndpointCache(_cachedUserId!, 'workout_splits', data));
+    }
     return ((data['splits'] as List<dynamic>?) ?? [])
         .map((e) => WorkoutSplit.fromJson(e as Map<String, dynamic>))
         .toList();
@@ -1082,9 +1300,11 @@ Reply strictly in valid JSON with this exact shape:
   // --- Saved Meals ---
   Future<List<SavedMeal>> getSavedMeals() async {
     final data = await _request('GET', '/api/v1/meals');
-    return ((data['meals'] as List<dynamic>?) ?? [])
-        .map((e) => SavedMeal.fromJson(e as Map<String, dynamic>))
-        .toList();
+    final raw = (data['meals'] as List<dynamic>?) ?? [];
+    if (hasLocalDatabase && !_isOffline && _cachedUserId != null) {
+      await _localEngine.saveSavedMealsFromServer(_cachedUserId!, raw);
+    }
+    return raw.map((e) => SavedMeal.fromJson(e as Map<String, dynamic>)).toList();
   }
 
   Future<SavedMeal> createSavedMeal({
@@ -1114,11 +1334,23 @@ Reply strictly in valid JSON with this exact shape:
 
   Future<void> deleteSavedMeal(int mealId) async {
     await _request('DELETE', '/api/v1/meals/$mealId');
+    if (hasLocalDatabase && !_isOffline) {
+      try {
+        await _localEngine.handle('DELETE', '/api/v1/meals/$mealId', token: _accessToken);
+      } catch (_) {}
+    }
   }
 
   // --- Trackers (Water, Weight, Sleep, Steps, Fasting) ---
-  Future<TrackerDailyState> getTrackersDaily(String date) async {
+  Future<TrackerDailyState> getTrackersDaily(String date, {bool preferLocal = false}) async {
+    if (preferLocal && hasLocalDatabase) {
+      final data = await _localEngine.handle('GET', '/api/v1/trackers/daily?date=$date', token: _accessToken);
+      return TrackerDailyState.fromJson(data);
+    }
     final data = await _request('GET', '/api/v1/trackers/daily?date=$date');
+    if (hasLocalDatabase && !_isOffline && _cachedUserId != null) {
+      await _localEngine.saveTrackersDailyFromServer(_cachedUserId!, date, data);
+    }
     return TrackerDailyState.fromJson(data);
   }
 
@@ -1192,9 +1424,11 @@ Reply strictly in valid JSON with this exact shape:
 
   Future<List<ProgressPhoto>> getProgressPhotos() async {
     final data = await _request('GET', '/api/v1/trackers/progress-photos');
-    return ((data['photos'] as List<dynamic>?) ?? [])
-        .map((e) => ProgressPhoto.fromJson(e as Map<String, dynamic>))
-        .toList();
+    final raw = (data['photos'] as List<dynamic>?) ?? [];
+    if (hasLocalDatabase && !_isOffline && _cachedUserId != null) {
+      await _localEngine.saveProgressPhotosFromServer(_cachedUserId!, raw);
+    }
+    return raw.map((e) => ProgressPhoto.fromJson(e as Map<String, dynamic>)).toList();
   }
 
   Future<ProgressPhoto> uploadProgressPhoto({
@@ -1218,10 +1452,110 @@ Reply strictly in valid JSON with this exact shape:
 
   Future<void> deleteProgressPhoto(int id) async {
     await _request('DELETE', '/api/v1/trackers/progress-photos/$id');
+    if (hasLocalDatabase && !_isOffline) {
+      try {
+        await _localEngine.handle('DELETE', '/api/v1/trackers/progress-photos/$id', token: _accessToken);
+      } catch (_) {}
+    }
   }
 
-  Future<StreakSummary> getStreaks() async {
+  Future<StreakSummary> getStreaks({bool preferLocal = false}) async {
+    if (preferLocal && hasLocalDatabase) {
+      final data = await _localEngine.handle('GET', '/api/v1/trackers/streaks', token: _accessToken);
+      return StreakSummary.fromJson(data);
+    }
     final data = await _request('GET', '/api/v1/trackers/streaks');
+    if (hasLocalDatabase && !_isOffline && _cachedUserId != null) {
+      await _localEngine.saveEndpointCache(_cachedUserId!, 'streaks', data);
+    }
     return StreakSummary.fromJson(data);
+  }
+
+  Future<void> flushPendingSyncOps() async {
+    if (!hasLocalDatabase || _cachedUserId == null || !isAuthenticated) return;
+    final uid = _cachedUserId!;
+    final ops = await _localEngine.getPendingOps(uid);
+    for (final op in ops) {
+      final opId = (op['id'] as num).toInt();
+      final method = (op['method'] ?? 'POST').toString();
+      final path = (op['path'] ?? '').toString();
+      final rawBody = (op['body_json'] ?? '{}').toString();
+      final localId = (op['local_id'] as num?)?.toInt();
+      final entityType = op['entity_type']?.toString();
+      Map<String, dynamic>? body;
+      try {
+        final decoded = jsonDecode(rawBody);
+        if (decoded is Map<String, dynamic> && decoded.isNotEmpty) {
+          body = decoded;
+        } else if (method != 'GET' && method != 'DELETE') {
+          body = <String, dynamic>{};
+        }
+      } catch (_) {
+        body = method == 'DELETE' ? null : <String, dynamic>{};
+      }
+      try {
+        final res = await _request(
+          method,
+          path,
+          body: body,
+          allowOfflineFallback: false,
+          forceRemote: true,
+        );
+        if (entityType == 'custom_food' && localId != null && localId < 0) {
+          final serverId = ((res['food'] as Map?)?['food_id'] as num?)?.toInt();
+          if (serverId != null && serverId > 0) {
+            await _localEngine.remapPendingCustomFoodId(uid, localId, serverId);
+          }
+        }
+        await _localEngine.removePendingOp(opId);
+      } on ApiException catch (e) {
+        if (e.statusCode == 400 || e.statusCode == 404 || e.statusCode == 409) {
+          await _localEngine.removePendingOp(opId);
+        } else {
+          break;
+        }
+      } catch (_) {
+        break;
+      }
+    }
+  }
+
+  Future<void> syncOnlineToOffline({bool force = false}) async {
+    if (!hasLocalDatabase || !isAuthenticated || _isOffline || _syncingInProgress) return;
+    final now = DateTime.now();
+    if (!force && _lastBackgroundSync != null && now.difference(_lastBackgroundSync!) < const Duration(minutes: 2)) {
+      return;
+    }
+    _syncingInProgress = true;
+    try {
+      await flushPendingSyncOps();
+      final history = await getHistory(days: 14);
+      await Future.wait([
+        getSavedMeals().catchError((_) => <SavedMeal>[]),
+        getProgressPhotos().catchError((_) => <ProgressPhoto>[]),
+        getWorkoutSplits().catchError((_) => <WorkoutSplit>[]),
+        getYogaGuidelines().catchError((_) => <YogaGuideline>[]),
+        getDietPlan().catchError((_) => <DietPlanMeal>[]),
+        getStreaks().catchError((_) => const StreakSummary()),
+      ]);
+      final today = DateTime.now().toIso8601String().substring(0, 10);
+      final recentDates = history
+          .map((h) => h.diaryDate)
+          .where((d) => d.isNotEmpty && d != today)
+          .take(7)
+          .toList();
+      for (final d in recentDates) {
+        if (_isOffline) break;
+        await Future.wait([
+          getDailyLog(d).catchError((_) => throw StateError('skip')),
+          getTrackersDaily(d).catchError((_) => throw StateError('skip')),
+          getWorkoutLogs(d).catchError((_) => <WorkoutLogEntry>[]),
+        ]).catchError((_) => <Object>[]);
+      }
+      _lastBackgroundSync = DateTime.now();
+    } catch (_) {
+    } finally {
+      _syncingInProgress = false;
+    }
   }
 }
